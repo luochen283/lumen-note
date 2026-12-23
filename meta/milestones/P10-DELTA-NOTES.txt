@@ -112,15 +112,16 @@ ShiguangNavHost 的 onOpenRelated 从 nav.navigate(detail(id)) 改成
    P9DataTest 的 leave 对齐（3→2→1）。按禁令 3 如实记为未验证，不冒充。
 2. v2→v3 真实旧库升级未验：debug 与 release 签名不同，同一台机上装不到同一份 0.1.0 数据再覆盖升级；
    迁移只有 Robolectric（P9DataTest 两条）证据。
-3. 没有做 release 包内容核对：本轮没解出 release 的 classes.dex 搜 item_group_members /
-   pickTargetGroup（P9 时搜过 feed_entries / item_relations / 订阅）。
+3. release 包内容核对：已做。解出 dist/shiguang-1.0.0-release.apk 的 classes.dex 搜到
+   item_group_members ×17、item_groups ×8、关联 ×4（P10 确实进包）；pickTargetGroup 为 0 次，
+   是被 R8 内联/混淆所致，不代表缺失（与 P9 时 CrowSprite 类名搜不到同理）。
 4. 「移出组」没有 UI：ItemGroupRepository.leave 与 TimelineViewModel.leaveGroup 在，但没有按钮接线。
 5. 组没有名字 / 没有颜色：用户没要求，但组多了只能靠藤蔓角标识。
 6. 组不嵌套（有意）：item_group_members.itemId 主键保证互斥；要改这一条先按 docs/04 §15.3
    四条理由重新论证，不许直接把 groupId 换成 parent 指针。
 7. 无设备 → 藤蔓 24dp 叠层、组角标观感、详情页跳转手感、手势滑选全部只有语义层证据。
-8. GitHub 上传（源码树 + dist/shiguang-1.0.0-release.apk 推到 luochen283/lumen-note）是在本包生成之后
-   做的，不进本包，也不写死任何 token。
+8. GitHub 上传已做（源码树推到 luochen283/lumen-note 的 main；Release v1.0.0 挂 release/debug 两个
+   APK 与 SHA256SUMS）；本包在推送之后重打，因此包内文档与远端一致。token 不写进本包、不写进任何文件。
 
 七、下一步
 ------------------------------------
