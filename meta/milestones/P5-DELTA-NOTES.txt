@@ -1,0 +1,77 @@
+拾光（Shiguang）· P5 里程碑增量说明
+====================================
+
+里程碑：P5（收尾：搜索 / 导出 / 回收站 / 设置 / 深色 / 文档 / 打包）
+日期：2026-12-23
+基线：无前序里程碑包（P0–P4 当时按 docs/01 规则 3 的「暂不实现打包脚本」推迟，未打 zip）。
+      因此**链条从 P5 起**：本包是第一个全量快照；后续里程碑 = 本包全量 + 各自的 DELTA-NOTES。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+      MANIFEST.txt 覆盖除 MANIFEST.txt / SHA256SUMS 外的每个文件；SHA256SUMS 只有两行：
+      DELTA-NOTES.txt 与 MANIFEST.txt（含 MANIFEST 自己那一行）。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、meta/milestones。
+
+一、P5 交付（代码）
+------------------
+1. 搜索：`SearchPattern`（LIKE 转义纯函数）+ `ItemRepository.search` + Room `ESCAPE '\'`；
+   时光流搜索框，搜索时覆盖盒子筛选。
+2. 导出：`ExportJson`（kotlinx.serialization，schema=1）+ `ExportService`（上限 5000、多取一条判
+   truncated）+ 设置页 SAF `CreateDocument`；含回收站条目，不含快照文件。
+3. 回收站：`feature/recycle/`（恢复 / 彻底删除 / 清空），清空时先取 id → 删行 → 删快照文件。
+4. 设置页：主题（SYSTEM/LIGHT/DARK，独立深色莫兰迪色板）、存储用量（ByteFormat）、导出、
+   诊断（最近一次崩溃前 2000 字）、关于。
+5. 本轮收尾（P5 对照设计后补）：
+   - 便签正文上限 200k 真正落地：`NoteModule.MAX_BODY_CHARS` + `NoteEditorViewModel.rejectIfTooLong`
+     （编辑器路径此前不经过 UrlDetector 的 64k 限长，超长正文可直接进库）。
+   - 详情页「抓取记录」区块：traceId + stage/status/时刻/耗时 + HTTP/bytes + message。
+   - 导出截断用例（5001 条 → itemCount=5000、truncated=true）。
+6. 未做（明确记录）：release 签名、自动分类（Classifier 只有接口未接线）、StrictMode/LeakCanary、
+   每日诊断日志（设计和实现都没有 ShiguangLog 门面）、真机执行。
+
+二、P5 交付（文档与脚本）
+------------------------
+- docs/DEVICE_TEST.md：真机 20 项清单（仅 debug 包；release 未签名）。
+- docs/EXTENDING.md：新增内容模块的完整步骤（图片示例）；Classifier 接线点。
+- docs/SAFETY.md：内存/存储/并发/权限逐条对照代码与测试名；三处「口径>实现」的处置。
+- docs/DEBUGGING.md：观测手段、traceId 定位链、13 个错误码→阶段、adb 拉库、证据口径。
+- docs/04 按实现校正（目录树、CaptureService、DataStore/文件布局、错误码表、§7.1/§7.2、
+  §7.4 release 清单、§8.2 字体、§8.4 屏幕、§9 可观测性、§10 测试口径），旧意图保留并标「未实现」。
+- docs/05 增 K26（200k 口径无落点）、K27（把设计当现状会传播）、K28（APK 里有依赖 .so）；
+  Q2/Q4 标为「已实现但未获用户单独确认」；判据表按实际更新。
+- meta/tools/pack_milestone.py：字节可复现打包（固定 date_time/create_system/权限位、排序、
+  无目录条目、ZIP_DEFLATED level 9），自带 `--verify` 校验三条链。
+- scripts/build.ps1：端到端实跑通过（测试 → debug → release → dist 摘要），此前只过语法解析。
+  过程中抓到并修掉 K29：`dist/SHA256SUMS.txt` 曾累到 8 行旧 hash（`-notmatch` 用在数组上），
+  现在恰好 2 行、与 APK 实际 sha 一致；文本编辑工具会去掉 .ps1 的 BOM，改后必须验前三字节 EF BB BF。
+- meta/catalog.json quickref/routes/entries 按 P5 现状更新；D-005 状态 draft → current。
+
+三、本轮证据（2026-12-23，本机实测）
+------------------------------------
+- 测试：`:app:testDebugUnitTest --rerun --no-build-cache` → 122 用例 0 失败 0 错误；
+  XML 内部 timestamp 2026-12-23T09:04:17.941Z .. 2026-12-23T09:04:31.858Z
+  （本地 17:04:17–17:04:31）。套件：CaptureLayer 26 / FetchPipeline 18 / P5Layer 19 /
+  SnapshotStore 15 / CategoryLayer 12 / DataLayer 11 / FetchRetry 9 / UiRender 7 / P0Skeleton 5。
+- 变异检验（本轮新防线）：短路 NoteModule 的 200k require 与详情页抓取记录的 forEach 渲染
+  → 恰好 2 条红（便签超过 200k 被拒绝且不落库、抓取记录把阶段/HTTP/失败原因显示出来）；
+  还原后 122/0。此前搜索 ESCAPE 的变异同样成立（摘掉后 2 条红）。
+- lint：`:app:lintDebug` → 0 errors, 4 warnings（AndroidGradlePluginVersion 1 + NewerVersionAvailable 3，
+  均为依赖新版本提示；版本组合刻意锁死，见 docs/03 §5）。
+- 脚本：`powershell -File scripts\build.ps1` 端到端实跑通过（SCRIPT_EXIT=0，测试→debug→release→dist 摘要）；
+  dist/SHA256SUMS.txt 重生成后恰好两行（debug 与 release 各一行，与 APK 实际 sha 一致）。
+- debug APK：43,155,176 B，2026-12-23 16:56:11，sha256
+  7e9dab6cfff1fde78e4a608323f1726b65e30927e88a97259d4e88b4e9b6aa3d
+- release（未签名）：4,056,569 B，2026-12-23 16:58:30，sha256
+  dd9fffa2bac0eeaa7fecac972bae9fd143c4aa4deb89683bedb3a97e71528ea0
+- 打包方式：`python meta/tools/pack_milestone.py --milestone P5`；连续两次打包 sha256 相同
+  （字节可复现），`--verify` 三条链通过。最终包 sha 以 dist/shiguang-P5.zip 文件为准
+  （docs/00 在包内，写死包 sha 会自指）。校验命令：`python meta/tools/pack_milestone.py --verify dist/shiguang-P5.zip`。
+- 交付边界：无真机/模拟器 → 一切 UI 行为、release 安装、快照 WebView 表现均未在设备上验证；
+  验机用 dist/shiguang-0.1.0-debug.apk（release 未签名，adb install 会报
+  INSTALL_PARSE_FAILED_NO_CERTIFICATES）。
+
+四、怎么验这份包
+----------------
+1. 解压后对 MANIFEST.txt 里每行做 sha256 校验（或 `python meta/tools/pack_milestone.py --verify <zip>`）。
+2. 对 SHA256SUMS 的两行复核（DELTA-NOTES.txt 与 MANIFEST.txt 自身）。
+3. 把解压出的源码树按 MANIFEST 重算，应与包内一致；APK 的 sha256 应与 dist/SHA256SUMS.txt 一致。
+4. 包字节可复现：同一文件集合重复打包应得到同一个 zip sha256（换机器只需同一 Python 版本）。

@@ -1,0 +1,111 @@
+[versions]
+# ---- SDK 档位（docs/04-设计口径.md §2）----
+# compileSdk 37 需要 minor 2：SDK 里装的是 platforms/android-37.2，没有 android-37。
+compileSdk = "37"
+compileSdkMinor = "2"
+targetSdk = "37"
+minSdk = "28"
+javaTarget = "17"
+
+# ---- 构建工具链（D-004 §5，本机唯一验证过能出包的组合）----
+agp = "9.5.2"
+kotlin = "2.4.21"
+ksp = "2.3.16"
+
+# ---- Compose ----
+composeBom = "2026.11.01"
+
+# ---- AndroidX ----
+# WorkManager 2.10 起 work-runtime-ktx 已并入 work-runtime，不再单独引 ktx 空壳。
+androidxCoreKtx = "1.19.1"
+androidxActivityCompose = "1.13.0"
+androidxLifecycle = "2.11.1"
+androidxNavigationCompose = "2.10.2"
+androidxDatastore = "1.3.0"
+androidxRoom = "2.8.5"
+androidxWork = "2.12.0"
+
+# ---- Kotlinx ----
+kotlinxCoroutines = "1.11.0"
+kotlinxSerialization = "1.13.0"
+
+# ---- Markdown 渲染（P2 引入，[[D-005]] §8.6）----
+# Compose 原生渲染器，不是 Markwon：Markwon 基于 TextView+Spannable，与 Compose 主题割裂。
+markdownRenderer = "0.46.0"
+
+# ---- 网络与解析（P4 才用，P0 先不引）----
+okhttp = "5.5.1"
+jsoup = "1.24.1"
+readability4j = "1.0.8"
+slf4j = "1.7.36"
+
+# ---- 测试 ----
+junit4 = "4.13.2"
+# Robolectric：在 JVM 上跑真实的 Android 运行时，用来在没有真机时验证
+# 「Activity 能起来、Compose 能渲染、资源能解析」。见 docs/03 §4「无设备」。
+robolectric = "4.18.1"
+
+[libraries]
+# ---- Compose（BOM 统一管版本，下列条目不写 version）----
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-runtime = { group = "androidx.compose.runtime", name = "runtime" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+
+# ---- AndroidX ----
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidxCoreKtx" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "androidxActivityCompose" }
+androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "androidxLifecycle" }
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "androidxLifecycle" }
+androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "androidxLifecycle" }
+# viewModelScope 所在artifact。lifecycle 2.9 起它已并入 lifecycle-viewmodel，
+# 但仍显式声明：哪天它被彻底合并，这里会先报错，而不是在界面层冒出一个「找不到符号」。
+androidx-lifecycle-viewmodel-ktx = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-ktx", version.ref = "androidxLifecycle" }
+androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "androidxNavigationCompose" }
+
+# ---- Room ----
+# 不引 room-ktx：Room 2.7.0 起它的内容已并入 room-runtime，单独引只会得到一个空壳。
+androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "androidxRoom" }
+androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "androidxRoom" }
+androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "androidxDatastore" }
+androidx-work-runtime = { group = "androidx.work", name = "work-runtime", version.ref = "androidxWork" }
+
+# ---- 网页抓取（P4 引入，[[D-005]] §5.1）----
+# readability4j 只依赖 jsoup；再补一个 slf4j 的空实现，否则它在 Android 上每次解析都会
+# 打一条 "Failed to load class org.slf4j.impl.StaticLoggerBinder" 的噪声日志。
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+readability4j = { group = "net.dankito.readability4j", name = "readability4j", version.ref = "readability4j" }
+slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
+
+# ---- Markdown 渲染 ----
+# 挂 -m3 变体：它提供 Material3 主题适配的 Composable，不是无主题的裸渲染器。
+markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
+
+# ---- Kotlinx ----
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+
+# ---- 测试 ----
+junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
+kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core = { group = "androidx.test", name = "core", version = "1.7.0" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
+# OkHttp 5 有两个 mockwebserver 变体：classic（okhttp3.mockwebserver.MockWebServer）与
+# mockwebserver3（新包名）。这里用 classic：它在 5.x 仍随主版本发布，API 稳定，
+# 且能与 okhttp 主版本锁在一起，避免出现「主库 5.5.1 + 测试桩 4.12」的版本错配。
+mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+# KSP 版本号独立于 Kotlin（不跟 kotlin 的 2.4.21 同步），写错会以「找不到插件」报错。
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+# 注意：绝不添加 org.jetbrains.kotlin.android —— AGP 9 内置 Kotlin，重复应用会冲突。

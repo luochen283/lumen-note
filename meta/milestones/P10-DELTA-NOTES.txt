@@ -1,0 +1,130 @@
+拾光（Shiguang）· P10 里程碑增量说明
+====================================
+
+里程碑：P10（关联文档从「边」改成「组」· 详情页关联跳转不压栈 · 1.0.0 正式签名）
+日期：2026-12-24
+基线：P9 全量包（dist/shiguang-P9.zip）之后的一个全量快照；本包 = 当前全量源码 + 本 DELTA-NOTES。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、meta/milestones。
+
+零、这一轮用户说了什么（原话要点，按出现顺序）
+------------------------------------
+①「关联文档需要注意有环图问题，需要检查逻辑」→ ②「我的意思是关联文档的手动设置需要注意有环图问题」
+→ ③「也就是点击跳转这部分 然后盒子和关联文档不是一个维度是吧，这次文本回答即可」
+→ ④「但是，如果我选定文档 ab，随后 bc，那么理论上来说 ab 是星型，但是如果我再关联 ca 那不就成环了」
+→ ⑤「可以，搞个组？搞点边我感觉就一定会出现环问题」+「但是栈更需要修一下」+「但组嵌套又会有新的问题，记得考虑」
+→ ⑥「检查无误可以签名了，发布1.0的release包，你那边可以传到GitHub吗？」
+→ ⑦「如果修好了的话，可以直接压apk的，然后把代码上传一下」
+→ ⑧「后续开发主要围绕llm集成部分」「这是今后开发的部分，我先暂时用一段时间」
+
+一、环 → 组：删掉边模型，换主键互斥的组
+------------------------------------
+1. 删除 core/model/RelationModels.kt（ItemRelation / RelationSource / ItemRelationRepository）
+   与 core/data/ItemRelationRepositoryImpl.kt（带并查集挡环的那版）。
+2. 新增 core/model/GroupModels.kt：ItemGroup、GroupJoin(groupId, members, added, merged)、
+   ItemGroupRepository（observeCounts / observeRelatedItems / observeGroupOf / join(ids, now) /
+   leave(itemId)）、纯函数 pickTargetGroup(memberships)（取人最多的组，并列取先遇到的）。
+   文件顶部写明为什么不做事嵌套：一嵌套就要「父子边 + 环检测 + 深度上限 + 删父组怎么办 +
+   祖先/子组计数歧义」，等于把图问题请回来；将来要层级，正确形态是「标签（多对多）+ 组（最强绑定）」。
+3. 新增 core/data/ItemGroupRepositoryImpl.kt：join 在一个事务里五步——① 都不在组→建新组；
+   ② 有人在组→pickTargetGroup 选目标；③ 其余被选中的组整组搬（dao.membersOf，不是只搬选中的）；
+   ④ 搬空的旧组删；⑤ 返回 added/merged。leave：删成员行，memberCount<=1 时
+   deleteMembersOfGroup + deleteGroup（不留一人组）。
+4. core/data/Entities.kt：ItemGroupEntity（item_groups：id PK, createdAt）；
+   ItemGroupMemberEntity（item_group_members：itemId PK, groupId FK→item_groups CASCADE,
+   joinedAt, FK→items CASCADE, index groupId）。itemId 做主键 ⇒ 一条最多属于一个组 ⇒
+   结构上不可能有环，join 里没有一行环检测代码。
+5. core/data/Daos.kt：新增 ItemGroupDao（observeCounts 用子查询算 N−1 且只算 >1 人的组；
+   observeRelatedItems 自连接同组兄弟并排除软删；observeGroupOf；groupIdOf；memberCount；
+   membersOf；insertGroup/deleteGroup/putMember(REPLACE)/deleteMember/deleteMembersOfGroup/
+   groupCount/memberTotal），删除 ItemRelationDao 与 RelationCount/RelationPair。
+6. core/data/ShiguangDatabase.kt：entities 换成两张新表，version = 3；MIGRATION_1_2 原样保留
+   （0.1.0 已装机，v1→v3 也要能走）；新增 MIGRATION_2_3：建两新表 + 索引 → 读
+   SELECT aId,bId FROM item_relations → 内存并查集求连通分量 → 每个 ≥2 人的分量建一个组写成员行
+   → DROP TABLE item_relations。open() 挂两条迁移。
+7. 装配与调用点：AppContainer.itemGroupRepository；CaptureService(... groups:)（拆分成功
+   groups.join([noteId, linkId], at)，失败只 WARN 不炸捕获）；TimelineViewModel(groups:) +
+   joinItems(ids)（提示分 added / merged / 已在同组）+ leaveGroup(itemId)；TimelineScreen 的选择态
+   去掉锚点（anchorId 删净），SelectionBar 的 onLink → viewModel.joinItems(selectedIds)；
+   ItemDetailViewModel(groups:) → groups.observeRelatedItems。
+
+二、详情页「关联文档」跳转：替换栈，不是压栈
+------------------------------------
+ShiguangNavHost 的 onOpenRelated 从 nav.navigate(detail(id)) 改成
+  nav.navigate(Routes.detail(id)) { popUpTo(Routes.DETAIL) { inclusive = true } }
+⇒ 关联跳转替换当前详情页，详情栈恒 1 层，返回一次就回到进来时的列表（A→B→A 不再线性压栈）。
+与 P8 的「转场 None + popBackIfOn」是两道不同防线：那条治同屏双可点，这条治栈深度。
+
+三、1.0.0 与签名
+------------------------------------
+1. keystore 在工程外：..\shiguang-signing\shiguang-release.jks（PKCS12 / RSA 4096 / 10000 天 /
+   alias shiguang-release）；同目录 signing.properties（含口令）与 README.txt（含证书指纹）。
+   口令、keystore、token 一律不进本包、不进 git、不进文档。
+2. app/build.gradle.kts：import java.util.Properties；signingPropsFile 优先读环境变量
+   SHIGUANG_SIGNING_PROPERTIES，否则 rootProject.file("../shiguang-signing/signing.properties")；
+   按 UTF-8 读（reader(Charsets.UTF_8)）——load(InputStream) 走 ISO-8859-1，把中文路径读成
+   「æ°å»ºæä»¶å¤¹」导致 validateSigningRelease 报找不到文件；versionCode = 2 /
+   versionName = "1.0.0"；properties 存在才 create("release") 并挂给 release 构建。
+3. scripts/build.ps1：$Version = '1.0.0'；release 只认已签名的
+   app\build\outputs\apk\release\app-release.apk（找不到直接 throw，不许把 unsigned 当 release）；
+   产出名 shiguang-1.0.0-debug.apk / shiguang-1.0.0-release.apk。
+4. ShiguangApp.APP_VERSION = "1.0.0"。
+
+四、测试改动
+------------------------------------
+1. P9LayerTest：原 canonical（aId<bId）用例换成 pickTargetGroup 用例（取人最多、并列取先遇到、空集 null）。
+2. P9DataTest 关联段 5 条：三条并一组（每人角标都是 2）· 跨组整组搬（a-b + c-d + b-c ⇒ 4 人一组）·
+   硬删一条成员行跟着 CASCADE 且其余仍互认 · leave 3→2 组还在、2→1 组解散 ·
+   schema v1 → v3 迁移（旧数据还在、新表可写）+ 新增 schema v2 → v3 迁移（V2_SQL 造 v2 库，
+   断言边按连通分量转成组、item_relations 已被 DROP）。P9Data 由 7 条变 9 条。
+3. CaptureLayerTest：FakeRelationRepository → FakeGroupRepository（记 joins），两条用例改为
+   「拆分并组」「纯链接不建组」。CaptureLayer 仍 37 条。
+4. 合计 17 套件 212 用例（P9 是 210）。
+
+五、本轮证据（2026-12-24 本机实测）
+------------------------------------
+- 测试：:app:testDebugUnitTest --rerun --no-build-cache → 212 用例 0 失败 0 错误
+  （XML 内部 timestamp 2026-12-23T16:39:38.775Z .. 16:39:56.196Z，即本地 00:39:38–00:39:56）。
+  套件：CaptureLayer 37 / CategoryLayer 12 / DataLayer 11 / FetchPipeline 22 / FetchRetry 9 /
+  P0Skeleton 5 / P5Layer 20 / P6Layer 28 / P6UiTest 7 / P7Layer 11 / P7UiTest 4 / P8UiTest 1 /
+  P9Data 9 / P9Layer 8 / P9UiTest 6 / SnapshotStore 15 / UiRender 7。
+- 脚本：powershell -ExecutionPolicy Bypass -File scripts\build.ps1 → SCRIPT_EXIT=0
+  （00:39 测试 → 00:44 出包 → dist/SHA256SUMS.txt 重写为两行）。
+- debug APK：43,583,850 B（2026-12-24 00:43），sha256
+  eefa9c99882269b8ca5494df6eff762bc80f0664c030571f25065fbcb04fda0e
+- release APK（已签名）：4,225,601 B（2026-12-24 00:44:07），sha256
+  bae1334ab00843312c93d529ff2497110927ede214d0491285e3304dd0dbac8b
+- 验签：apksigner verify --print-certs → EXIT=0，
+  Signer #1 certificate DN: CN=Shiguang Release, O=Shiguang, C=CN
+  certificate SHA-256: c53a6fd0c18250dc11a542869392bc0bb37222c1eedbd8cc1bd0b4758d9fd326
+  certificate SHA-1:   f3023cd2531aa9ca4a81adf3d4c6843fadcff0ae
+  （SHA-256 = keystore README 里的指纹；换 keystore 等于换了一个应用，0.1.0 装机用户无法覆盖升级）
+- lint：:app:lintDebug --rerun-tasks → LINT_EXIT=0，0 errors / 4 warnings（全是依赖有新版本提示：
+  AndroidGradlePluginVersion ×1、NewerVersionAvailable ×3）。
+- 文档：python meta/tools/index_docs.py --all 与 --refs 均退出 0（13 条一致）。
+- 打包方式：python meta/tools/pack_milestone.py --milestone P10；连续两次打包 sha256 相同，
+  --verify 三条链（排序 / SHA256SUMS / MANIFEST）通过。
+
+六、本轮没有做的事（不要当成已做）
+------------------------------------
+1. 没有做变异检验：P10 是换模型（约束落到主键上），不是给既有防线加一条短路；唯一动过的断言是
+   P9DataTest 的 leave 对齐（3→2→1）。按禁令 3 如实记为未验证，不冒充。
+2. v2→v3 真实旧库升级未验：debug 与 release 签名不同，同一台机上装不到同一份 0.1.0 数据再覆盖升级；
+   迁移只有 Robolectric（P9DataTest 两条）证据。
+3. 没有做 release 包内容核对：本轮没解出 release 的 classes.dex 搜 item_group_members /
+   pickTargetGroup（P9 时搜过 feed_entries / item_relations / 订阅）。
+4. 「移出组」没有 UI：ItemGroupRepository.leave 与 TimelineViewModel.leaveGroup 在，但没有按钮接线。
+5. 组没有名字 / 没有颜色：用户没要求，但组多了只能靠藤蔓角标识。
+6. 组不嵌套（有意）：item_group_members.itemId 主键保证互斥；要改这一条先按 docs/04 §15.3
+   四条理由重新论证，不许直接把 groupId 换成 parent 指针。
+7. 无设备 → 藤蔓 24dp 叠层、组角标观感、详情页跳转手感、手势滑选全部只有语义层证据。
+8. GitHub 上传（源码树 + dist/shiguang-1.0.0-release.apk 推到 luochen283/lumen-note）是在本包生成之后
+   做的，不进本包，也不写死任何 token。
+
+七、下一步
+------------------------------------
+1. 有设备：按 docs/DEVICE_TEST.md 走有效 45 项（1–20、24–30、32–49；21–23 已作废，31 已随 P9 作废），
+   装 dist/shiguang-1.0.0-release.apk（已签名）；换包前先 adb uninstall（debug 与 release 签名不同）。
+2. 没设备：补 release 包内容核对；给「移出组」接线；订阅周期刷新仍缺（P9 遗留）。
+3. 之后主要方向：LLM 集成（用户：「后续开发主要围绕 llm 集成部分」），本轮不碰。

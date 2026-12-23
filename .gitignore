@@ -1,0 +1,22 @@
+# 构建产物与缓存
+build/
+app/build/
+.gradle/
+.kotlin/
+local.properties
+
+# 日志（构建/测试运行产物）
+*.log
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 签名材料：绝不入库
+*.jks
+*.keystore
+signing.properties
+shiguang-signing/
+
+# 分发包不进仓库（体积大；APK 走 GitHub Release 附件）
+dist/

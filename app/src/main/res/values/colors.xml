@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 Compose 色板同值（docs/04-设计口径.md §8.1），XML 侧只窗口底色用得到。 -->
+    <color name="paper">#F2EFEA</color>
+</resources>

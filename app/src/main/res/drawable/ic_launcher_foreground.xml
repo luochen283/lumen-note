@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  图标前景：一枚简笔「光」——莫兰迪鼠尾草绿的圆点 + 八道短线。
+  自适应图标安全区是中心 66dp（108dp 画布），所以图形全部落在 29–79 范围内，
+  被启动器裁成圆形/方形都不会切到。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 中心圆 -->
+    <path
+        android:fillColor="#7E9184"
+        android:pathData="M42,54 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" />
+
+    <!-- 八道短光线 -->
+    <path
+        android:strokeColor="#7E9184"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M54,36 L54,29 M54,72 L54,79 M36,54 L29,54 M72,54 L79,54" />
+
+    <!-- 四道斜光线，比正交的四道短一点，视觉上更像光而不是星 -->
+    <path
+        android:strokeColor="#A79C8E"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M41.3,41.3 L36.6,36.6 M66.7,41.3 L71.4,36.6 M41.3,66.7 L36.6,71.4 M66.7,66.7 L71.4,71.4" />
+</vector>

@@ -1,0 +1,292 @@
+package dev.lumen.note.feature.timeline
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.lumen.note.ShiguangApp
+import dev.lumen.note.core.capture.CaptureService
+import dev.lumen.note.core.design.BoxChipUi
+import dev.lumen.note.core.design.TimeFormat
+import dev.lumen.note.core.model.CaptureTarget
+import dev.lumen.note.core.model.CategoryRepository
+import dev.lumen.note.core.model.Item
+import dev.lumen.note.core.model.ItemGroupRepository
+import dev.lumen.note.core.model.ItemRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/**
+ * 时光流的筛选口径（[[D-005]] §8.4 屏幕 1）。
+ *
+ * 三种状态缺一不可：只给「全部」与「盒子」的话，未分类条目就没有入口；
+ * 只给「全部」与「未分类」的话，用户点不到自己的盒子。
+ * 用 sealed 而不是 `String?` + 布尔：`null` 同时可能表示「全部」和「未分类」，
+ * 那种写法一定会有一处判断写反。
+ */
+sealed interface TimelineFilter {
+    data object All : TimelineFilter
+    data object Uncategorized : TimelineFilter
+    data class Box(val id: String) : TimelineFilter
+}
+
+/**
+ * P9：按当前筛选决定「新建落到哪个盒子」。
+ *
+ * 停在某个盒子里 → 显式落进该盒（用户报的 bug：新建的便签跑去了未分类）；
+ * 停在「未分类」→ 显式 `CaptureTarget(null)`（不再被默认盒子半路改道）；
+ * 在「全部」→ null，走 DataStore 的默认盒子（老行为）。
+ */
+internal fun captureTargetFor(filter: TimelineFilter): CaptureTarget? = when (filter) {
+    is TimelineFilter.Box -> CaptureTarget(filter.id)
+    TimelineFilter.Uncategorized -> CaptureTarget(null)
+    TimelineFilter.All -> null
+}
+
+/**
+ * 时光流界面的状态。
+ *
+ * [groups] 已按天分好组，UI 只负责画，不再做时间判断——
+ * 分组逻辑放在 [TimeFormat] 里才能被单测覆盖（[[D-005]] §4.4）。
+ */
+data class TimelineUiState(
+    val groups: List<TimeFormat.DayGroup> = emptyList(),
+    val boxes: List<BoxChipUi> = emptyList(),
+    val filter: TimelineFilter = TimelineFilter.All,
+    /** 搜索框里的原文。非空时 [groups] 是搜索结果，盒子筛选暂时让位（见 [TimelineViewModel.setQuery]）。 */
+    val query: String = "",
+    val total: Int = 0,
+    val uncategorizedCount: Int = 0,
+    val trashCount: Int = 0,
+    val loading: Boolean = true,
+    /** P9：每个条目被关联的篇数（藤蔓徽标）。没有关联的条目不在 map 里。 */
+    val linkCounts: Map<String, Int> = emptyMap(),
+    /** 一次性提示（已存下 / 这条存过了 / 已移入某盒子）。消费后由 [TimelineViewModel.consumeMessage] 清空。 */
+    val message: String? = null,
+)
+
+/**
+ * 时光流 ViewModel（[[D-005]] §4.1）。
+ *
+ * 数据源只有仓库的 Flow，写入只有一个入口 `CaptureService`（新建）与
+ * `ItemRepository.moveToCategory`（归类）。**界面不直接碰 Room**，
+ * 这样「列表怎么变」永远只有一条路径。
+ *
+ * 不缓存 `now()`：每次 Flow 发射时现取当前时间，否则跨过午夜后「今天/昨天」的标签会一直不变。
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TimelineViewModel(
+    private val items: ItemRepository,
+    private val categories: CategoryRepository,
+    private val capture: CaptureService,
+    /**
+     * P10：关联文档 = **组**（手动并组 + 时光流上的藤蔓徽标）。
+     *
+     * P9 用的是两两成对的边，用户指出 `a-b`→`b-c`→`c-a` 必然成环；改成组之后
+     * 一条文档最多属于一个组，结构上不可能有环（[[D-006]] K53）。
+     */
+    private val groups: ItemGroupRepository,
+    private val now: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+
+    private val filter = MutableStateFlow<TimelineFilter>(TimelineFilter.All)
+    private val query = MutableStateFlow("")
+    private val message = MutableStateFlow<String?>(null)
+
+    /**
+     * 一次数据源切换的结果。
+     *
+     * 把「当前筛选」「当前搜索词」「条目列表」三样绑在一起往下传，而不是各自一个 Flow：
+     * 分开的话，界面会先收到新列表、后收到新搜索词，中间那一帧 `groups` 与 `query`
+     * 对不上——搜索框里已经显示了关键词，列表却还是上一次的结果。
+     */
+    private data class Feed(
+        val filter: TimelineFilter,
+        val query: String,
+        val items: List<Item>,
+    )
+
+    /**
+     * 筛选或搜索词变化时**切换数据源**，而不是在内存里过滤。
+     *
+     * 在内存里过滤看起来更省事，但 `observeRecent()` 有 `LIMIT 300`：
+     * 用户有 2000 条时，某个盒子里的 30 条很可能压根不在那 300 条里，
+     * 于是点进盒子看到空列表——这是最难解释的那类 bug。搜索同理：
+     * 在已加载的 300 条里搜，会漏掉第 301 条之后命中关键词的条目。
+     */
+    private val feed: Flow<Feed> = combine(filter, query) { current, q -> current to q }
+        .flatMapLatest { (current, q) ->
+            // 搜索**优先于**盒子筛选：用户打了字就是想找那条，此时还把盒子筛选叠上去，
+            // 结果是「搜了但搜不到」——而真正的原因是他忘了自己正停在某个盒子里。
+            val source: Flow<List<Item>> = if (q.isNotBlank()) {
+                items.search(q)
+            } else {
+                when (current) {
+                    TimelineFilter.All -> items.observeRecent()
+                    TimelineFilter.Uncategorized -> items.observeByCategory(null)
+                    is TimelineFilter.Box -> items.observeByCategory(current.id)
+                }
+            }
+            source.map { list -> Feed(current, q, list) }
+        }
+
+    val uiState: StateFlow<TimelineUiState> = combine(
+        feed,
+        categories.observeAll(),
+        items.observeCounts(),
+        message,
+        groups.observeCounts(),
+    ) { feedValue, cats, counts, msg, links ->
+        TimelineUiState(
+            groups = TimeFormat.groupByDay(feedValue.items, now()),
+            boxes = cats.map { cat ->
+                BoxChipUi(
+                    id = cat.id,
+                    name = cat.name,
+                    colorKey = cat.colorKey,
+                    count = counts.byCategory[cat.id] ?: 0,
+                )
+            },
+            filter = feedValue.filter,
+            query = feedValue.query,
+            total = feedValue.items.size,
+            uncategorizedCount = counts.uncategorized,
+            trashCount = counts.trash,
+            loading = false,
+            message = msg,
+            linkCounts = links,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        // 界面不可见 5 秒后停订阅：切后台时不再持有 Room 的 query 观察者。
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = TimelineUiState(),
+    )
+
+    fun selectFilter(next: TimelineFilter) {
+        filter.value = next
+    }
+
+    /**
+     * 搜索框输入。空串等同「不搜索」，回到当前的筛选视图。
+     *
+     * 不做 debounce：Room 的 `Flow` 本身就是「最后一次查询获胜」，
+     * 而 `LIKE '%…%'` 在几千条量级上是一次全表扫描，快得感知不到。
+     * 真到了需要 debounce 的量级，该做的是上 FTS（[[D-006]] F9），不是加延时。
+     */
+    fun setQuery(raw: String) {
+        query.value = raw
+    }
+
+    /** 快速捕获。所有失败都以 [message] 回到界面，不抛异常。 */
+    fun submit(raw: String, sourceApp: String? = null) {
+        if (raw.isBlank()) return
+        viewModelScope.launch {
+            val result = capture.submitText(raw, sourceApp, destination = captureTargetFor(filter.value))
+            when (result) {
+                is CaptureService.Result.Saved -> message.value = when {
+                    result.feed && result.noteId != null -> "已拆成两条：文字便签 + 订阅信源"
+                    result.feed -> "已作为信源收下，去「订阅」看看"
+                    result.noteId != null -> "已拆成两条：文字便签 + 链接"
+                    else -> "已收进时光流"
+                }
+                is CaptureService.Result.Duplicate -> message.value = when {
+                    result.feed && result.noteId != null -> "信源已存过，文字已存为便签"
+                    result.feed -> "这个信源已经存过了"
+                    result.noteId != null -> "链接已存过，文字已存为便签"
+                    else -> "这条已经存过了"
+                }
+                CaptureService.Result.Empty -> Unit
+                is CaptureService.Result.Failed -> message.value = result.reason
+            }
+        }
+    }
+
+    /**
+     * P10：手动关联（右向左滑动选一条 → 再点选其余 → 点「关联」）。
+     *
+     * 语义是**并组**，不是连边：选中的这几条最后同属一个集合，彼此都算关联。
+     * 所以这里不需要锚点，也不需要环检测——`itemId` 是成员表主键，
+     * 一条最多属于一个组，结构上不可能成环（[[D-006]] K53）。
+     *
+     * 已经同组的会跳过；跨组的情况由仓库按「人多的那个组为准」合并，
+     * 提示里分开报 `added`（新入组）与 `merged`（从别的组并过来）。
+     */
+    fun joinItems(ids: List<String>) {
+        val targets = ids.distinct()
+        if (targets.size < 2) return
+        viewModelScope.launch {
+            val r = groups.join(targets, now())
+            message.value = if (r.isSuccess) {
+                val joined = r.getOrThrow()
+                when {
+                    joined.added == 0 && joined.merged == 0 -> "这些文档已经在同一组里"
+                    joined.merged > 0 -> "已归为一组 ${joined.members} 篇（含合并 ${joined.merged} 篇）"
+                    else -> "已归为一组 ${joined.members} 篇"
+                }
+            } else {
+                r.exceptionOrNull()?.message ?: "关联失败"
+            }
+        }
+    }
+
+    /** 把一条移出关联组；组里只剩它自己时组自动解散。 */
+    fun leaveGroup(itemId: String) {
+        viewModelScope.launch {
+            val r = groups.leave(itemId)
+            message.value = if (r.isSuccess) "已移出关联组" else (r.exceptionOrNull()?.message ?: "移出失败")
+        }
+    }
+
+    /**
+     * 把条目移入盒子（[categoryId] 为 null 表示移回未分类）。
+     *
+     * 拖拽与「移入盒子…」列表走的是同一个方法：两条入口如果各写一份，
+     * 迟早会出现「拖进去生效、列表里选不生效」这类只在一条路径上的缺陷
+     * （[[D-006]] F8 否决纯拖拽的另一个理由）。
+     */
+    fun moveTo(itemId: String, categoryId: String?, boxName: String?) {
+        viewModelScope.launch {
+            val result = items.moveToCategory(itemId, categoryId, now())
+            message.value = if (result.isSuccess) {
+                if (boxName == null) "已移出盒子" else "已移入「$boxName」"
+            } else {
+                result.exceptionOrNull()?.message ?: "移入失败"
+            }
+        }
+    }
+
+    fun consumeMessage() {
+        message.value = null
+    }
+
+    companion object {
+        /**
+         * 手写 DI 的接法（[[D-005]] §2）。
+         *
+         * 用 `APPLICATION_KEY` 取 Application 再拿容器，而不是把容器塞进静态单例：
+         * 静态单例在进程被系统回收后会变成空引用，`Application` 不会。
+         */
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) as ShiguangApp
+                TimelineViewModel(
+                    items = app.container.itemRepository,
+                    categories = app.container.categoryRepository,
+                    capture = app.container.captureService,
+                    groups = app.container.itemGroupRepository,
+                )
+            }
+        }
+    }
+}

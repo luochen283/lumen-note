@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Lint 配置。只放**已查清并且决定不修**的项，每条都写着理由。
+  原则：能修的就修（改了代码、lint 数下降），不能修的在这里说明白——
+  否则下一个人会把警告当成漏修，再试一遍我刚失败过的那条路。
+-->
+<lint>
+    <!--
+      ObsoleteSdkInt：`mipmap-anydpi-v26` 这个 -v26 限定。
+
+      lint 说「minSdk 28 让 v26 恒真，可以合并进 mipmap-anydpi」。实测**不行**：
+      把两个 adaptive-icon 挪到无版本限定的 `mipmap-anydpi` 后，
+      AAPT2 直接不收录它们，`processDebugResources` 报
+      `resource mipmap/ic_launcher not found`（2026-12-23 16:06 实测，已回退）。
+      `<adaptive-icon>` 是 API 26 引入的资源类型，AAPT2 只在带版本限定的目录里认它。
+
+      也就是说：这条警告的建议是错的，目录必须留着。
+    -->
+    <issue id="ObsoleteSdkInt" severity="ignore" />
+</lint>

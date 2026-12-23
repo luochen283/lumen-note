@@ -1,0 +1,185 @@
+package dev.lumen.note.core.data
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.lumen.note.core.model.Ids
+
+/**
+ * 数据库定义（[[D-005]] §3）。
+ *
+ * 三条设置是刻意的，改之前先读理由：
+ *
+ * 1. `exportSchema = true` + ksp 的 `room.schemaLocation`：schema JSON 落到 `app/schemas/`，
+ *    它是迁移审阅的唯一基线。关掉它等于以后只能靠猜写迁移。
+ * 2. **不开 `fallbackToDestructiveMigration`**（[[D-005]] §3.5）：它会静默清库，
+ *    与「本地优先、东西不许丢」直接冲突。宁可启动报错让人看见，也不能悄悄删数据。
+ * 3. 外键由 Room 在 `onOpen` 里执行 `PRAGMA foreign_keys = ON`（有 FK 定义时自动），
+ *    不手写 pragma；`DataLayerTest` 用 SET NULL 用例来证明它真的生效了。
+ */
+@Database(
+    entities = [
+        ItemEntity::class,
+        CategoryEntity::class,
+        CaptureAttemptEntity::class,
+        ClassifierRuleEntity::class,
+        FeedSourceEntity::class,
+        FeedEntryEntity::class,
+        ItemGroupEntity::class,
+        ItemGroupMemberEntity::class,
+    ],
+    version = 3,
+    exportSchema = true,
+)
+abstract class ShiguangDatabase : RoomDatabase() {
+
+    abstract fun itemDao(): ItemDao
+
+    abstract fun categoryDao(): CategoryDao
+
+    abstract fun captureAttemptDao(): CaptureAttemptDao
+
+    abstract fun classifierRuleDao(): ClassifierRuleDao
+
+    abstract fun feedDao(): FeedDao
+
+    abstract fun itemGroupDao(): ItemGroupDao
+
+    companion object {
+        const val NAME = "shiguang.db"
+
+        /**
+         * v1 → v2（P9）：新增 `feed_sources` / `feed_entries` / `item_relations` 三张表。
+         *
+         * 这段**保留不动**：0.1.0 的 P9 调试包已经装到用户机器上，
+         * v1 → v3 与 v2 → v3 两条升级路径都必须还能走。
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `feed_sources` (" +
+                        "`id` TEXT NOT NULL, `url` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                        "`siteName` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "`lastFetchedAt` INTEGER, `lastState` TEXT NOT NULL, `lastError` TEXT, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_feed_sources_url` ON `feed_sources` (`url`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `feed_entries` (" +
+                        "`id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
+                        "`title` TEXT NOT NULL, `link` TEXT NOT NULL, `summary` TEXT NOT NULL, " +
+                        "`publishedAt` INTEGER, `fetchedAt` INTEGER NOT NULL, `snapshotFile` TEXT, " +
+                        "`snapshotSha256` TEXT, `snapshotBytes` INTEGER, PRIMARY KEY(`id`), " +
+                        "FOREIGN KEY(`sourceId`) REFERENCES `feed_sources`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_feed_entries_sourceId` ON `feed_entries` (`sourceId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_feed_entries_sourceId_link` " +
+                        "ON `feed_entries` (`sourceId`, `link`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `item_relations` (" +
+                        "`aId` TEXT NOT NULL, `bId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                        "`source` TEXT NOT NULL, PRIMARY KEY(`aId`, `bId`), " +
+                        "FOREIGN KEY(`aId`) REFERENCES `items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`bId`) REFERENCES `items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_item_relations_aId` ON `item_relations` (`aId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_item_relations_bId` ON `item_relations` (`bId`)"
+                )
+            }
+        }
+
+        /**
+         * v2 → v3（1.0.0）：关联文档从**边**（`item_relations`）改成**组**
+         * （`item_groups` + `item_group_members`）。
+         *
+         * 为什么改：边是图，图就得做环检测；用户举的 `a-b`、`b-c`、`c-a` 说明
+         * 「只连锚点」只是不打环，语义上 b 与 c 并不互认（[[D-006]] K53）。
+         * 组是集合：`itemId` 是主键 → 一条最多属于一个组 → **结构上没有环**。
+         *
+         * **老数据不能丢**：把 v2 的边图按连通分量转成组（并查集在内存里跑，
+         * P9 的边最多几百条，一次读全表没有压力）。转完才 DROP 旧表。
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `item_groups` (" +
+                        "`id` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `item_group_members` (" +
+                        "`itemId` TEXT NOT NULL, `groupId` TEXT NOT NULL, `joinedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`itemId`), " +
+                        "FOREIGN KEY(`itemId`) REFERENCES `items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`groupId`) REFERENCES `item_groups`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_item_group_members_groupId` " +
+                        "ON `item_group_members` (`groupId`)"
+                )
+
+                val pairs = mutableListOf<Pair<String, String>>()
+                db.query("SELECT aId, bId FROM item_relations").use { c ->
+                    while (c.moveToNext()) pairs += c.getString(0) to c.getString(1)
+                }
+
+                val parent = HashMap<String, String>()
+                fun find(x: String): String {
+                    var cur = x
+                    while (true) {
+                        val p = parent[cur] ?: return cur
+                        if (p == cur) return cur
+                        cur = p
+                    }
+                }
+                for ((a, b) in pairs) {
+                    val ra = find(a)
+                    val rb = find(b)
+                    if (ra != rb) parent[ra] = rb
+                }
+
+                val now = System.currentTimeMillis()
+                val nodes = pairs.flatMap { listOf(it.first, it.second) }.distinct()
+                for ((_, members) in nodes.groupBy { find(it) }) {
+                    if (members.size < 2) continue
+                    val groupId = Ids.newItemId()
+                    db.execSQL(
+                        "INSERT INTO item_groups (id, createdAt) VALUES (?, ?)",
+                        arrayOf<Any>(groupId, now),
+                    )
+                    for (m in members) {
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO item_group_members (itemId, groupId, joinedAt) " +
+                                "VALUES (?, ?, ?)",
+                            arrayOf<Any>(m, groupId, now),
+                        )
+                    }
+                }
+                db.execSQL("DROP TABLE IF EXISTS `item_relations`")
+            }
+        }
+
+        /**
+         * 打开正式库。
+         *
+         * 不加 `allowMainThreadQueries`：主线程读写一旦被放行，StrictMode 也就形同虚设，
+         * 而且「偶发卡顿」的来源会变得无法排查（[[D-005]] §7.1）。
+         */
+        fun open(context: Context): ShiguangDatabase = Room
+            .databaseBuilder(context.applicationContext, ShiguangDatabase::class.java, NAME)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .build()
+    }
+}

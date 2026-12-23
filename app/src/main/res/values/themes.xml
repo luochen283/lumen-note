@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!--
+      主题只负责「窗口底色 + 系统栏」，实际配色在 Compose 的 ShiguangTheme 里。
+      parent 用 android:Theme.Material.Light.NoActionBar 而不是 AppCompat：
+      本项目没有 AppCompat 依赖（Compose + ComponentActivity 不需要它），
+      引 AppCompat 主题会要求同时引 appcompat 库，白加一个依赖。
+
+      forceDarkAllowed=false：设计口径 §8.1 要求固定莫兰迪浅色，
+      系统的「强制深色」会把我们的米白背景反相成脏灰，必须关掉。
+    -->
+    <style name="Theme.Shiguang" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+    </style>
+</resources>

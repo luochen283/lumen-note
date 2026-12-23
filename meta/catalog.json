@@ -1,0 +1,317 @@
+{
+  "schema": 1,
+  "project": "拾光（Shiguang）",
+  "root_hint": "工程根 = 本文件的 parents[1]",
+  "scope": {
+    "include": [
+      "docs",
+      "README.md"
+    ],
+    "exclude": [
+      "docs/DOCS-INDEX.md",
+      "docs/pkg"
+    ]
+  },
+  "quickref": [
+    {
+      "q": "现在做到哪了 / 下一步做什么",
+      "a": "P0–P10 已交付，1.0.0 已签名出包（2026-12-24）。先读 docs/00 §1 的现状与证据；P10 设计口径见 docs/04 §15（关联=组）",
+      "ref": "D-001"
+    },
+    {
+      "q": "本机能不能构建 Android",
+      "a": "能（P0–P10 全程实测）。JDK 21 + SDK platform 37.2 + Gradle 9.9.2 都在 D:\\toolchain；没有真机 / 没有模拟器",
+      "ref": "D-004"
+    },
+    {
+      "q": "用什么技术栈 / 包名是什么",
+      "a": "Kotlin + Compose(M3) + Room + DataStore + WorkManager + kotlinx.serialization + 手写 DI；applicationId = dev.lumen.note，minSdk 28 / targetSdk 37",
+      "ref": "D-005"
+    },
+    {
+      "q": "网页快照怎么做，为什么不走 RSSHub",
+      "a": "OkHttp 取页 → jsoup → readability4j 抽正文 → Safelist.relaxed() 清洗 → 存本地 HTML。RSSHub 是服务端 feed 聚合器，不能对任意 URL 快照",
+      "ref": "D-005"
+    },
+    {
+      "q": "内存与存储安全怎么保证",
+      "a": "响应流式 4 MiB、正文 1 MiB、便签 200k、列表 LIMIT 300、快照单文件 4 MiB + .tmp→原子换名 + sha256 + 200 MiB 配额 LRU、导出走 SAF、崩溃日志 8×256 KiB；项目自身无 JNI，但依赖带入 2 个 .so",
+      "ref": "D-010"
+    },
+    {
+      "q": "怎么加一种新的内容类型",
+      "a": "实现 ContentModule + 在 AppContainer 注册表加一行；还要碰 CaptureInput/ItemKind/入口/UI 分支并补测试（docs/EXTENDING.md 有图片示例）。Classifier 只有接口、未接线",
+      "ref": "D-009"
+    },
+    {
+      "q": "文档怎么管 / 怎么校验",
+      "a": "meta/catalog.json 是唯一事实源，DOCS-INDEX.md 是渲染产物；python meta/tools/index_docs.py 退出码 0 = 一致",
+      "ref": "D-002"
+    },
+    {
+      "q": "踩过哪些坑 / 否决过什么方案",
+      "a": "54 个坑（K1–K54）+ 10 条岔路（F1–F10，含否决理由）+ 6 项待决（Q1–Q6，已全部关闭）+ 追踪路径 T1",
+      "ref": "D-006"
+    },
+    {
+      "q": "能跑模拟器吗 / 有真机吗",
+      "a": "都没有。Hyper-V 与 WHPX 均 Disabled，无 emulator 包、无 AVD、adb devices 为空；真机清单已写（D-008 的 45 项待执行，21–23 已作废，31 已随 P9 作废），验机装已签名的 dist/shiguang-1.0.0-release.apk",
+      "ref": "D-004"
+    },
+    {
+      "q": "抓取失败怎么排查",
+      "a": "详情页抓取记录（traceId + 阶段 + HTTP/字节）→ 错误码表 → debug 包 adb run-as 拉库看 capture_attempts；完整手册见 docs/DEBUGGING.md",
+      "ref": "D-011"
+    },
+    {
+      "q": "安全口径落在哪 / 哪些没验",
+      "a": "内存/存储/并发/权限逐条对照到代码位置与测试名，未实现项（StrictMode/LeakCanary 等）明说；含三处「口径>实现」的差距与处置",
+      "ref": "D-010"
+    },
+    {
+      "q": "怎么验收真机",
+      "a": "按 docs/DEVICE_TEST.md 的有效 45 项做（1–20、24–30、32–49；21–23 已作废，31 已随 P9 作废）；装 dist/shiguang-1.0.0-release.apk（已签名），要日志用 debug 包；每项留截图 / logcat / DB 证据",
+      "ref": "D-008"
+    },
+    {
+      "q": "怎么算做完 / 怎么算没坏",
+      "a": "看判据表：构建门、测试门（--rerun --no-build-cache + XML 内时间戳）、lint 门、抓取八类响应、修复必须有反例",
+      "ref": "D-006"
+    }
+  ],
+  "routes": [
+    {
+      "name": "接手继续写代码（最常见）",
+      "order": [
+        "D-001",
+        "D-004",
+        "D-005",
+        "D-006"
+      ],
+      "note": "先看断点表和下一步命令，再看环境事实避免重复勘察，最后看设计口径与已否决方案。要加内容类型再看 D-009。读完即可开工。"
+    },
+    {
+      "name": "复核 / 验收",
+      "order": [
+        "D-006",
+        "D-005",
+        "D-001",
+        "D-008"
+      ],
+      "note": "先看判据表（第五节），再对照设计口径逐条核，确认里程碑表里「已验收」的行都有命令输出，最后按真机清单逐项执行。"
+    },
+    {
+      "name": "追查某个决定的来历",
+      "order": [
+        "D-006",
+        "D-005"
+      ],
+      "note": "岔路（F1–F10）记了选项、选择与否决理由；坑（K1–K52）记了现象到落点。"
+    },
+    {
+      "name": "压缩后只带一小段上下文继续",
+      "order": [
+        "D-001",
+        "D-006",
+        "D-002"
+      ],
+      "note": "断点表 + 坑与待决 + 文档规则。这三页足以恢复判断力，不需要回读聊天。"
+    },
+    {
+      "name": "排查抓取失败 / 上真机验收 / 动安全相关代码",
+      "order": [
+        "D-011",
+        "D-008",
+        "D-010",
+        "D-006"
+      ],
+      "note": "先用 traceId 与错误码定位（D-011），按清单在设备上留证（D-008），涉及内存/存储/并发/权限先看落地对照（D-010），新坑进 D-006。"
+    }
+  ],
+  "entries": [
+    {
+      "id": "D-001",
+      "path": "docs/00-断点与续作入口.md",
+      "series": "D",
+      "kind": "checkpoint",
+      "summary": "唯一续作入口：当前状态、里程碑表、代码地图、新坑、决策表、下一步、六条禁令（P10 交付）",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 50661,
+      "sha256_12": "2917a594e2dc",
+      "updated": "2026-12-24"
+    },
+    {
+      "id": "D-002",
+      "path": "docs/01-文档管理制度.md",
+      "series": "D",
+      "kind": "standard",
+      "summary": "四条硬规则（当轮落盘/走目录/里程碑打包/写路径不写转录）、四种过期、自检清单",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 7976,
+      "sha256_12": "99627def5eb6",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "D-003",
+      "path": "docs/02-写作与排查纪律.md",
+      "series": "D",
+      "kind": "standard",
+      "summary": "外部写作纪律在本项目的落地映射：每条对应哪个文件、哪条判据、交付前五问",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 5517,
+      "sha256_12": "ab4d025c8def",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "D-004",
+      "path": "docs/03-环境事实与可达性证据.md",
+      "series": "D",
+      "kind": "reference",
+      "summary": "工具链路径、复现命令、网络可达性、依赖版本与名字坑、可复用资产、本机限制",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 7489,
+      "sha256_12": "ce2934ea3464",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "D-005",
+      "path": "docs/04-设计口径.md",
+      "series": "D",
+      "kind": "design",
+      "summary": "唯一设计权威（P10 后按实现校正）：不变量、模块结构、数据模型、采集管线、抓取约束、注册制、安全、UI、测试口径、P7（§12）、P8（§13）、P9（§14）、P10 关联=组与 1.0 签名（§15）",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 74914,
+      "sha256_12": "d3e2f4491eb2",
+      "updated": "2026-12-24"
+    },
+    {
+      "id": "D-006",
+      "path": "docs/05-坑与待决事项.md",
+      "series": "D",
+      "kind": "report",
+      "summary": "坑 K1–K54、岔路 F1–F10（含否决理由）、待决 Q1–Q6（全关闭）、追踪路径 T1、判据 P",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 56566,
+      "sha256_12": "1e4989f9008d",
+      "updated": "2026-12-24"
+    },
+    {
+      "id": "R-001",
+      "path": "C:\\Users\\Administrator\\Desktop\\gpt\\meta\\README-目录使用说明.md",
+      "series": "R",
+      "kind": "external-standard",
+      "summary": "外部标准：文档目录管理的四条硬规则、四种过期、里程碑打包与目录 CLI（本项目的母本）",
+      "authority": "reference",
+      "status": "current",
+      "external": true,
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 0,
+      "sha256_12": "",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "R-002",
+      "path": "C:\\Users\\Administrator\\Desktop\\gpt\\docs\\42-Flash通用编程写作与排查纪律.md",
+      "series": "R",
+      "kind": "external-standard",
+      "summary": "外部标准：编程写作纪律（效率/最少必要代码）、读写内存存储安全、排查方法与停止条件、交付自检",
+      "authority": "reference",
+      "status": "current",
+      "external": true,
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 0,
+      "sha256_12": "",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "D-007",
+      "path": "README.md",
+      "series": "D",
+      "kind": "reference",
+      "summary": "工程门面：一句话定位、当前状态、从哪读起、文档制度入口",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 2629,
+      "sha256_12": "7f81578d9d94",
+      "updated": "2026-12-24"
+    },
+    {
+      "id": "D-008",
+      "path": "docs/DEVICE_TEST.md",
+      "series": "D",
+      "kind": "report",
+      "summary": "真机验收清单：有效 45 项（1–20、24–30、32–49；21–23 已作废，31 已随 P9 作废）操作/预期/证据、安装与 logcat 命令、记录表；无设备时全部待做",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 17770,
+      "sha256_12": "b2abf7023545",
+      "updated": "2026-12-24"
+    },
+    {
+      "id": "D-009",
+      "path": "docs/EXTENDING.md",
+      "series": "D",
+      "kind": "reference",
+      "summary": "新增内容模块的完整步骤（图片示例）；注册制省什么不省什么；Classifier 现状与接线点",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 8277,
+      "sha256_12": "d34036c2bffb",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "D-010",
+      "path": "docs/SAFETY.md",
+      "series": "D",
+      "kind": "standard",
+      "summary": "安全口径逐条对照：内存/存储/并发/权限 → 代码位置 + 测试名 + 未验证项；三处口径>实现的差距",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 10587,
+      "sha256_12": "0dadccde7422",
+      "updated": "2026-12-23"
+    },
+    {
+      "id": "D-011",
+      "path": "docs/DEBUGGING.md",
+      "series": "D",
+      "kind": "reference",
+      "summary": "排查手册：观测手段、traceId 定位链、17 个错误码→阶段、adb 拉库、常见现象（含 P7 四条、P8 三条、P9 五条、P10 四条）、证据口径",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 17864,
+      "sha256_12": "0004fe640424",
+      "updated": "2026-12-24"
+    }
+  ]
+}

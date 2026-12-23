@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  单色图层：供系统按壁纸/主题着色（Android 13+ 的「主题图标」）。
+
+  刻意**只画实心白**，不带任何颜色：系统会把它当成一张遮罩、套上它自己的颜色。
+  如果这里保留鼠尾草绿，着色后绿色会和系统色叠加，图标比不提供还脏。
+
+  形状与 ic_launcher_foreground 一致（中心圆 + 八道光线），只是去掉两种色相。
+  安全区同样限制在中心 66dp（画布 108dp）内。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,54 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" />
+
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M54,36 L54,29 M54,72 L54,79 M36,54 L29,54 M72,54 L79,54" />
+
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M41.3,41.3 L36.6,36.6 M66.7,41.3 L71.4,36.6 M41.3,66.7 L36.6,71.4 M66.7,66.7 L71.4,71.4" />
+</vector>

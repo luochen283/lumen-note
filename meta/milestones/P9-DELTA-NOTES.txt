@@ -1,0 +1,76 @@
+拾光（Shiguang）· P9 里程碑增量说明
+====================================
+
+里程碑：P9（真机第四轮反馈：订阅/RSS 拆开 / 深色灯与乌鸦 / 盒内新建 / 关联文档 / 门与藤质感）
+日期：2026-12-23
+基线：P8 全量包（dist/shiguang-P8.zip）之后的一个全量快照；本包 = 当前全量源码 + 本 DELTA-NOTES。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、meta/milestones。
+
+一、P9 五条（用户第四轮真机反馈）
+--------------------------------
+1. RSS 拆成独立「订阅」二级菜单：GlassDoorMenu 新增第 4 入口（顺序 时光轴→订阅→盒子→设置），
+   新 feature/feeds/{SubscriptionsScreen,SubscriptionsViewModel,FeedSnapshotScreen}.kt；新表
+   feed_sources / feed_entries + FeedRepositoryImpl/FeedDao；RssModule 只写 feed_sources（不再
+   写 items 的 ItemKind.RSS）；FeedRefreshPipeline（RssParser.parseFeed → applyParsed → 最新
+   一条抓快照）+ FeedRefreshQueue/FeedRefreshWorker；FetchScheduler enqueueFeed 分流；
+   CaptureService Feed 去重 feeds.findSourceByUrl、Result.feed=true；订阅页每信源一个盒子卡片：
+   只展最新 1 条（digestFeed 按 position），「往期 N 条」默认收折，最新条快照可进 FeedSnapshotScreen。
+2. 深色模式的顶栏：铃→西式挂灯 drawNightLamp（十字窗棂 + 暖光）；访客鸟→CrowSprite（BODY
+   0xFF5A6480 / RIM 0xFF8E98B3 / EYE 0xFFF0E0A8，对深底 2.81/5.73/12.53:1，非纯黑）。判据
+   background.luminance()<0.5（不是 isSystemInDarkTheme）。stateDescription 深「深色·灯」/浅「浅色·铃」。
+   无新增 animate。
+3. 盒子里新建：新增 CaptureTarget(categoryId)；CaptureService.submitText/submitNote/submit/
+   submitSplit 加 destination；TimelineViewModel.captureTargetFor(filter)（Box→该盒，
+   Uncategorized→显式 null，All→null）；NoteEditorScreen/ViewModel + 路由 categoryId。
+4. 关联文档：item_relations（aId<bId 无向一行，source AUTO/MANUAL，双 FK CASCADE），
+   ItemRelationRepository/Impl/ItemRelationDao；拆分成功自动 relations.link([noteId,linkId],AUTO)；
+   手动右→左滑 swipeLeftToSelect（阈值 -64px）+ SelectionBar + TimelineViewModel.linkItems(MANUAL)；
+   TimelineUiState.linkCounts → ItemRow(linkedCount) → LinkedVineStrip 24.dp 在盒子正中间底部
+   （drawLinkedVineStack 2–3 层）；详情页「关联文档」区 + onOpenRelated。
+5. 门与藤质感：GlassDoorMenu 画布加内框/木纹/竖向渐变玻璃/门楣线/踢脚板/黄铜把手高光/合页
+   螺钉/四角螺钉；VineArt.drawVineSpine 三层（阴影 2.4× / 主干 / 高光）+ 卷须；drawGinkgoLeaf
+   7 脉 + 阴影。
+数据层：ShiguangDatabase v1→v2 MIGRATION_1_2 只 CREATE 三新表 + 5 index（旧 4 表不动）。
+装配：AppContainer 新 feedRepository / itemRelationRepository / feedRefreshPipeline /
+feedRefreshQueue；ShiguangNavHost 新 SUBSCRIPTIONS / FEED_SNAPSHOT 路由、onOpenRelated。
+测试：P9LayerTest 8 · P9DataTest 7 · P9UiTest 6；CaptureLayerTest 33→37 → 全 17 套件 210 用例 0 失败。
+
+二、本轮证据（2026-12-23，本机实测）
+------------------------------------
+- 测试：:app:testDebugUnitTest --rerun --no-build-cache → 210 用例 0 失败 0 错误；
+  XML 内部 timestamp 2026-12-23T14:47:52.248Z .. 14:48:17.878Z（本地 22:47:52–22:48:17）。
+  套件：CaptureLayer 37 / CategoryLayer 12 / DataLayer 11 / FetchPipeline 22 / FetchRetry 9 /
+  P0Skeleton 5 / P5Layer 20 / P6Layer 28 / P6UiTest 7 / P7Layer 11 / P7UiTest 4 / P8UiTest 1 /
+  P9Data 7 / P9Layer 8 / P9UiTest 6 / SnapshotStore 15 / UiRender 7。
+- 变异检验（P9，5 处短路）：categoryIdOf 忽略 destination → CaptureLayer 2 红；snapshotted=false
+  → P9Data 1 红；parseFeed 反序 → P9Data 1 + P9Layer 1 红；CrowSprite.BODY_HEX=0xFF2A2A2A →
+  P9Layer 1 红；link 只取前 2 id → P9Data 1 红；还原 → 210/0。
+- lint：:app:lintDebug --rerun-tasks → 0 errors, 4 warnings（22:47:26 报告，同 4 条依赖新版本
+  提示）。头一次 lint 多 2 条 ModifierParameter（GlassDoorMenu / SubscriptionsBody）→ 把
+  modifier 调到可选参数最前 → 复跑 0/4（并重跑 build）。
+- 脚本：powershell -ExecutionPolicy Bypass -File scripts\build.ps1 → SCRIPT_EXIT=0
+  （22:47–22:52：测试 210/0 → debug 22:48:31 → release 22:52:00 → dist/SHA256SUMS.txt 重写，恰好 2 行）。
+- debug APK：43,980,794 B（2026-12-23 22:48:31），sha256
+  0af9093b55f78563b357c4c20f2e05ae7855b222aab3239d039de25cacd5b297
+- release（未签名）：4,213,313 B（2026-12-23 22:52:00），sha256
+  3cd35bfa97d880abaa0d685a4e01f8877a7511c95089dbd6d26cec519b849d7d
+- release classes.dex 能搜到 feed_sources / feed_entries / item_relations / 订阅（P9 进包）。
+- aapt2 dump badging：dev.lumen.note · minSdk 28 · targetSdk 37 · native-code 4 ABI ·
+  5 条权限 + 1 条自定义（同 P5/P6）。
+- 打包方式：python meta/tools/pack_milestone.py --milestone P9；连续两次打包 sha256 相同
+  （字节可复现），--verify 三条链通过。最终包 sha 以 dist/shiguang-P9.zip 文件为准
+  （docs/00 在包里，写死 sha 会自指）。校验：python meta/tools/pack_milestone.py --verify dist/shiguang-P9.zip。
+- 文档：docs/04 新增 §14（14.1–14.5），§3 改 schema v2，§12.5 标 P9 已取代；docs/00 重写为
+  P9 现状；docs/05 增 K47–K52；docs/DEBUGGING §5 加 P9 现象；docs/DEVICE_TEST 加 39–46
+  （有效 42 项；31 随 P9 作废）；README/catalog 同步。
+- 未做（明确）：release 签名没有；无设备 → 所有真机观感/行为未验；订阅无周期定时刷新；
+  item_relations.unlink 有仓库方法无 UI。
+
+三、怎么验这份包
+----------------
+1. 解压后对 MANIFEST.txt 里每行做 sha256 校验（或 python meta/tools/pack_milestone.py --verify <zip>）。
+2. 对 SHA256SUMS 的两行复核（DELTA-NOTES.txt 与 MANIFEST.txt 自身）。
+3. 把解压出的源码树按 MANIFEST 重算，应与包内一致；APK 的 sha256 应与 dist/SHA256SUMS.txt 一致。
+4. 包字节可复现：同一文件集合重复打包应得到同一 zip sha256。

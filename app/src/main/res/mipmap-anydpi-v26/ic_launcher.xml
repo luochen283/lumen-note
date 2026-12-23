@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自适应图标。
+
+  为什么仍在 -v26 目录：`<adaptive-icon>` 是 API 26 才有的资源类型，
+  AAPT2 对「无版本限定的 mipmap-anydpi」里的 adaptive-icon 会直接不收进合并资源
+  （实测：改成 mipmap-anydpi 后 `processDebugResources` 报 resource mipmap/ic_launcher not found）。
+  minSdk 28 虽然让 v26 限定恒真，但目录本身不能去掉。
+
+  monochrome 层：Android 13+ 的「主题图标」拿它当遮罩着色；不提供时系统会去给彩色前景
+  叠颜色，图标显脏（lint MonochromeLauncherIcon）。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>
