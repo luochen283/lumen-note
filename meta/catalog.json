@@ -144,8 +144,8 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 107460,
-      "sha256_12": "811f276dcf2f",
+      "bytes": 107370,
+      "sha256_12": "32e850bfa727",
       "updated": "2026-12-24"
     },
     {
@@ -200,8 +200,8 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 123506,
-      "sha256_12": "99f8cf2d0852",
+      "bytes": 123500,
+      "sha256_12": "3ca11ed885d5",
       "updated": "2026-12-24"
     },
     {
