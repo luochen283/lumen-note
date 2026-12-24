@@ -113,85 +113,92 @@ private val DarkColors = darkColorScheme(
 )
 
 /**
- * 字体：标题用衬线，正文用系统无衬线。
+ * 字体：标题用打包的 LXGW WenKai（复古楷体，SIL OFL 1.1），正文用系统无衬线。
  *
- * FontFamily.Serif 在 Android 上映射到设备自带的 Noto Serif（中文为 Noto Serif CJK），
- * 不打包字体文件，缺字自动回落（否决打包整套中文宋体的理由见设计口径 §8.2）。
- * 注意：设计口径 §8.2 提到的拉丁字面 Literata（放 res/font）**没有落地**——没有字体文件，
- * 标题的拉丁字母同样走系统衬线。不要在文档里把它写成已有。P5 已定稿这一点。
+ * 标题族来自 [ShiguangFonts.Display]：`res/font/lxgw_wenkai_tc_regular.ttf`
+ * （授权全文随工程放在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`）。此前标题用
+ * FontFamily.Serif 走系统衬线，真机型上回落成系统无衬线甚至缺字，门牌黑板字尤其
+ * 明显（用户真机反馈「字体没有正常显示，尤其是门的字体」），所以改为打包字。
+ * 简体覆盖已核字体 cmap：GB2312 一级 3755 字、二级 3008 字全部有字形。
+ *
+ * 单字重文件（Regular，OS/2 weight=400）：九个标题样式全部用 FontWeight.Normal，
+ * 不请求 Medium——字体族里只有一档，请求 Medium 会让排版器找不到字重或合成假粗体。
+ * 用户要的是「先看到字体正常显示」，字重让位。正文与标签保留系统无衬线
+ * FontFamily.SansSerif（不打包第二套字，控制体积）。
  */
-private val Serif = FontFamily.Serif
+private val TitleFont = ShiguangFonts.Display
 private val Sans = FontFamily.SansSerif
 
 /**
  * 完整字阶（1.1.0）。
  *
  * 1.0.0 只定义了 6 个用到的 style，其余全落在 Material3 默认值上——那些默认值既不是
- * 我们的衬线标题，也不是我们的字号。Markdown 渲染器把 `displayLarge` 用作 h1、
+ * 我们的标题字，也不是我们的字号。Markdown 渲染器把 `displayLarge` 用作 h1、
  * `displayMedium` 用作 h2、`headlineSmall` 用作 h5、`titleLarge` 用作 h6，
  * 于是「更大号的标题」全是系统无衬线（用户截图指出的那一条）。
- * 现在把 15 个 Material style 全部显式定义：标题一律衬线、正文与标签一律无衬线。
+ * 现在把 15 个 Material style 全部显式定义：标题一律用打包 LXGW WenKai 楷体（单字重，
+ * 一律 Normal），正文与标签一律无衬线。
  */
 private val ShiguangTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = Serif,
+        fontFamily = TitleFont,
         fontWeight = FontWeight.Normal,
         fontSize = 36.sp,
         lineHeight = 50.sp,
         letterSpacing = 0.2.sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = Serif,
+        fontFamily = TitleFont,
         fontWeight = FontWeight.Normal,
         fontSize = 32.sp,
         lineHeight = 46.sp,
         letterSpacing = 0.2.sp,
     ),
     displaySmall = TextStyle(
-        fontFamily = Serif,
+        fontFamily = TitleFont,
         fontWeight = FontWeight.Normal,
         fontSize = 28.sp,
         lineHeight = 42.sp,
         letterSpacing = 0.2.sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = Serif,
+        fontFamily = TitleFont,
         fontWeight = FontWeight.Normal,
         fontSize = 26.sp,
         lineHeight = 38.sp,
         letterSpacing = 0.2.sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
+        fontFamily = TitleFont,
+        fontWeight = FontWeight.Normal,
         fontSize = 22.sp,
         lineHeight = 33.sp,
         letterSpacing = 0.2.sp,
     ),
     headlineSmall = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
+        fontFamily = TitleFont,
+        fontWeight = FontWeight.Normal,
         fontSize = 20.sp,
         lineHeight = 30.sp,
         letterSpacing = 0.2.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
+        fontFamily = TitleFont,
+        fontWeight = FontWeight.Normal,
         fontSize = 19.sp,
         lineHeight = 28.sp,
         letterSpacing = 0.2.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
+        fontFamily = TitleFont,
+        fontWeight = FontWeight.Normal,
         fontSize = 17.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.2.sp,
     ),
     titleSmall = TextStyle(
-        fontFamily = Serif,
-        fontWeight = FontWeight.Medium,
+        fontFamily = TitleFont,
+        fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.2.sp,

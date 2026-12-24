@@ -85,6 +85,18 @@ object Ease {
 }
 
 /**
+ * 兔子拖出删除动画的阶段（用户真机反馈：奔跑 → 钻入停留卡住蹬腿 → 彻底进入树桩）。
+ *
+ * [ABSENT] 是动画尚未开始或已经结束（此时 [RabitPose.visibel] 为 false）。
+ */
+enum class RabitMood {
+    ABSENT,
+    RUN,
+    STUCK,
+    ENTER,
+}
+
+/**
  * 动画的时间常数与曲线（[[D-005]] §16.2）。
  *
  * 集中在这里的理由：同一个动作在「铃铛」「兔子」「灯」「鸟」四处会被界面与测试同时引用。
@@ -98,8 +110,35 @@ object Motion {
     /** 点铃后到抽屉开始开的延迟。用户拍板「同时或 0.3–0.5 秒短间隔」——取 300ms：先看见铃摆，菜单已在路上。 */
     const val MENU_OPEN_DELAY_MS: Long = 300L
 
-    /** 兔子跳进树桩的总时长。 */
-    const val RABIT_LEAP_MS: Long = 760L
+    /**
+     * 兔子删除动画的三阶段时长（集中定义，overlay 只读 [RABIT_TOTAL_MS]）。
+     *
+     * 用户真机反馈：「奔跑 → 钻入停留（像被自己躯体卡住，蹬腿）→ 彻底进入树桩，
+     * 不是直接进去……同时要注意速度曲线」。
+     * - RUN 620ms：从屏幕内侧加速起跑 → 匀速 → 到桩前收速；
+     * - STUCK 600ms：钻入桩口后卡住，后半身露在外面，后腿正弦交替蹬 5 个周期（120ms 一周期）；
+     * - ENTER 420ms：被吸进树桩，加速下沉/缩小并淡出；
+     * 总计 1640ms：够让人看清「卡住蹬腿」，又不至于把删除流程拖到 2 秒。
+     */
+    const val RABIT_RUN_MS: Long = 620L
+    const val RABIT_STUCK_MS: Long = 600L
+    const val RABIT_ENTER_MS: Long = 420L
+    const val RABIT_TOTAL_MS: Long = RABIT_RUN_MS + RABIT_STUCK_MS + RABIT_ENTER_MS
+
+    /**
+     * 旧名兼容：原 760ms 的单段抛物线已不存在；保留常量名并指向新的总时长，
+     * 避免旧调用方/测试还以为动画只有 760ms。新代码请用 [RABIT_TOTAL_MS]。
+     */
+    const val RABIT_LEAP_MS: Long = RABIT_TOTAL_MS
+
+    /** RUN 内摆腿的整周期数（4 次 / 620ms ≈ 155ms 一个左右摆腿周期）。 */
+    const val RABIT_RUN_STRIDE_CYCLES: Float = 4f
+
+    /** STUCK 内后腿蹬动的整周期数（5 次 / 600ms = 120ms 一个左右交替周期）。 */
+    const val RABIT_STUCK_KICK_CYCLES: Float = 5f
+
+    /** STUCK 前 200ms 从跑姿翻成 180°「头下尾上」钻入态；之后 400ms 卡住蹬腿。 */
+    const val RABIT_STUCK_DIVE_MS: Long = 200L
 
     /** 灯的呼吸周期（一呼一吸）。慢一点才像「灯在呼吸」，快一点就像坏了的霓虹灯。 */
     const val LAMP_BRETH_PERIOD_MS: Long = 3_800L
@@ -138,10 +177,16 @@ object Motion {
     }
 
     /**
-     * 兔子的抛物线姿态。[t01] 是 0..1 的进度；起点 → 落到树桩口，同时缩小并淡出。
+     * 兔子的一帧姿态。
      *
-     * 树桩是「井口」：兔子不是跳到树桩旁边，而是**跳进去**——末 20% 缩到 0.55 并淡到 0。
-     * 位移 x 用 [Ease.cubicOut]（先快后慢），y 用抛物线（`4t(1-t)`），所以不是直线平移。
+     * 旧字段 [x] [y] [scale] [alpha] [visibel] 保持原名、原顺序，旧构造/只读旧字段的测试仍兼容。
+     * 新字段都有默认值：
+     * - [mood]：当前阶段（ABSENT / RUN / STUCK / ENTER）；
+     * - [runPhase]：RUN 内进度 0..1（非 RUN 时只作进度留档）；
+     * - [legSwing]：RUN 的摆腿相位 [-1,1]（两条后腿前后交替）；
+     * - [kick]：STUCK 的蹬腿相位 [-1,1]（正弦左右交替，钻入时渐强）；
+     * - [facing]：+1 朝右跑、-1 朝左跑，由 fromX → toX 的方向自动决定；
+     * - [tiltDeg]：身体倾斜角（度，正 = 顺时针）；RUN 前倾，STUCK 翻到 ±180° 头下尾上。
      */
     data class RabitPose(
         val x: Float,
@@ -149,8 +194,224 @@ object Motion {
         val scale: Float,
         val alpha: Float,
         val visibel: Boolean,
+        val mood: RabitMood = RabitMood.RUN,
+        val runPhase: Float = 0f,
+        val legSwing: Float = 0f,
+        val kick: Float = 0f,
+        val facing: Float = 1f,
+        val tiltDeg: Float = 0f,
     )
 
+    /** 兔子当前阶段（[elapsingMs] 为自 startedAt 起经过的毫秒；越界一律 ABSENT）。 */
+    fun rabitPhaseAt(elapsingMs: Long): RabitMood = when {
+        elapsingMs < 0L || elapsingMs >= RABIT_TOTAL_MS -> RabitMood.ABSENT
+        elapsingMs < RABIT_RUN_MS -> RabitMood.RUN
+        elapsingMs < RABIT_RUN_MS + RABIT_STUCK_MS -> RabitMood.STUCK
+        else -> RabitMood.ENTER
+    }
+
+    /** 当前阶段内的局部进度 0..1（ABSENT 为 0）。 */
+    fun rabitPhaseProgressAt(elapsingMs: Long): Float {
+        val phase = rabitPhaseAt(elapsingMs)
+        val startMs = when (phase) {
+            RabitMood.RUN -> 0L
+            RabitMood.STUCK -> RABIT_RUN_MS
+            RabitMood.ENTER -> RABIT_RUN_MS + RABIT_STUCK_MS
+            RabitMood.ABSENT -> return 0f
+        }
+        val durationMs = when (phase) {
+            RabitMood.RUN -> RABIT_RUN_MS
+            RabitMood.STUCK -> RABIT_STUCK_MS
+            RabitMood.ENTER -> RABIT_ENTER_MS
+            RabitMood.ABSENT -> return 0f
+        }
+        return Ease.clamp01((elapsingMs - startMs).toFloat() / durationMs.toFloat())
+    }
+
+    /** 动画是否已过总时长（overlay 用它在循环里 break 并调 onFinished）。 */
+    fun rabitAnimationDone(elapsingMs: Long): Boolean = elapsingMs >= RABIT_TOTAL_MS
+
+    /**
+     * RUN 的横向速度曲线：加速起跑（前 30%）→ 匀速（中 36%）→ 到桩前收速（后 34%）。
+     *
+     * 为什么不是线性 lerp、也不是整段 cubicOut：
+     * - 起步用三次加速（初速 0），慢起、越跑越快，像真的蹬地起跑；
+     * - 中段以 1.59 倍平均速度匀速（略冲过行程中点），让人看见「跑」而不是「飘」；
+     * - 末段速度线性收到 0，到桩前自然减速，不会一头撞上去；
+     * - 三段在接缝处位置与速度都连续（C1），所以 x 不会在阶段内突然顿一下。
+     * 取 v 使总位移正好为 1：v = 1 / (a/3 + m + d/2)，a + m + d = 1。
+     */
+    fun rabitRunEase(t01: Float): Float {
+        val t = Ease.clamp01(t01)
+        if (t <= 0f) return 0f
+        if (t >= 1f) return 1f
+        val a = 0.30f
+        val m = 0.36f
+        val d = 0.34f
+        val cruise = 1f / (a / 3f + m + d / 2f)
+        return when {
+            t < a -> {
+                val c = cruise / (3f * a * a)
+                c * t * t * t
+            }
+            t < a + m -> cruise * (a / 3f + (t - a))
+            else -> {
+                val u = (t - a - m) / d
+                val start = cruise * (a / 3f + m)
+                start + cruise * d * (u - u * u / 2f)
+            }
+        }
+    }
+
+    /**
+     * 兔子三阶段姿态（纯函数）：RUN 奔跑 → STUCK 钻入卡住蹬腿 → ENTER 彻底进入。
+     *
+     * [toX]/[toY] 是树桩口处「卡住时兔子身体中心」；[heigh] 仍从旧签名沿用，
+     * 现在只用来标定小幅参数（跑动上下颠、拉扯/抖动、进入下沉的幅度），不再是一条抛物线高度。
+     * 方向由 fromX → toX 自动决定：拖到左边缘时兔子从右（内侧）往左跑，拖到右边缘则反向。
+     */
+    fun rabitPoseAt(
+        elapsingMs: Long,
+        fromX: Float,
+        fromY: Float,
+        toX: Float,
+        toY: Float,
+        heigh: Float,
+    ): RabitPose {
+        val facing = if (toX >= fromX) 1f else -1f
+        if (elapsingMs < 0L || elapsingMs >= RABIT_TOTAL_MS) {
+            val ended = elapsingMs >= RABIT_TOTAL_MS
+            return RabitPose(
+                x = if (ended) toX else fromX,
+                y = if (ended) toY else fromY,
+                scale = if (ended) 0.55f else 1f,
+                alpha = 0f,
+                visibel = false,
+                mood = RabitMood.ABSENT,
+                runPhase = if (ended) 1f else 0f,
+                facing = facing,
+            )
+        }
+        return when {
+            elapsingMs < RABIT_RUN_MS -> rabitRunningPose(elapsingMs, fromX, fromY, toX, toY, heigh, facing)
+            elapsingMs < RABIT_RUN_MS + RABIT_STUCK_MS ->
+                rabitStuckPose(elapsingMs - RABIT_RUN_MS, toX, toY, heigh, facing)
+            else -> rabitEnterPose(elapsingMs - RABIT_RUN_MS - RABIT_STUCK_MS, toX, toY, heigh, facing)
+        }
+    }
+
+    /** RUN：加速/匀速/收速跑向树桩；前倾、轻微上下颠、双腿交替摆。 */
+    private fun rabitRunningPose(
+        elapsingMs: Long,
+        fromX: Float,
+        fromY: Float,
+        toX: Float,
+        toY: Float,
+        heigh: Float,
+        facing: Float,
+    ): RabitPose {
+        val p = Ease.clamp01(elapsingMs.toFloat() / RABIT_RUN_MS.toFloat())
+        val x = fromX + (toX - fromX) * rabitRunEase(p)
+        val yBase = fromY + (toY - fromY) * Ease.cubicInOut(p)
+        val swing = Ease.shin(p * RABIT_RUN_STRIDE_CYCLES)
+        // 每迈一步身体轻颠一次（一个 stride 一个起伏），幅度约 3dp（heigh≈34dp 时），不是旧版的抛物线大跳。
+        val hop = (1f - Ease.cos01(p * RABIT_RUN_STRIDE_CYCLES)) * heigh * 0.05f
+        val y = yBase - hop
+        // 前倾：起步更俯（15°），跑顺后收到 8°；朝左为负角、朝右为正角。
+        val lean = 8f + (15f - 8f) * (1f - p) * (1f - p)
+        return RabitPose(
+            x = x,
+            y = y,
+            scale = 1f,
+            alpha = 1f,
+            visibel = true,
+            mood = RabitMood.RUN,
+            runPhase = p,
+            legSwing = swing,
+            kick = 0f,
+            facing = facing,
+            tiltDeg = facing * lean,
+        )
+    }
+
+    /**
+     * STUCK：钻入桩口后卡住，后半身（屁股/尾巴/两只后腿/部分外套）露在桩外蹬腿。
+     *
+     * 前 200ms 用 cubicOut 从跑姿 8° 翻成 180°（头下尾上，树桩前层盖住头/前半），
+     * 之后保持卡住；kick 用正弦左右交替（5 个周期 / 600ms），并渐强到满幅。
+     * 身体另加 ±4.5° 的轻微摇晃与沿朝向的前后拉扯（两端归零，和 RUN/ENTER 接缝）。
+     */
+    private fun rabitStuckPose(
+        localMs: Long,
+        toX: Float,
+        toY: Float,
+        heigh: Float,
+        facing: Float,
+    ): RabitPose {
+        val p = Ease.clamp01(localMs.toFloat() / RABIT_STUCK_MS.toFloat())
+        val diveFraction = RABIT_STUCK_DIVE_MS.toFloat() / RABIT_STUCK_MS.toFloat()
+        val inDive = Ease.clamp01(p / diveFraction)
+        val dive = Ease.cubicOut(inDive)
+        val tiltMag = 8f + (180f - 8f) * dive
+        val kickAmp = Ease.quadOut(inDive)
+        val kick = kickAmp * Ease.shin(p * RABIT_STUCK_KICK_CYCLES)
+        val afterDive = if (p <= diveFraction) 0f else (p - diveFraction) / (1f - diveFraction)
+        val wobble = 4.5f * Ease.shin(afterDive * 2f) * kickAmp
+        val tug = Ease.shin(p * 2f) * kickAmp
+        val jerk = Ease.shin(p * 3f) * kickAmp
+        return RabitPose(
+            x = toX + facing * heigh * 0.04f * tug,
+            y = toY + heigh * 0.012f * jerk,
+            scale = 1f,
+            alpha = 1f,
+            visibel = true,
+            mood = RabitMood.STUCK,
+            runPhase = 1f,
+            legSwing = 0f,
+            kick = kick,
+            facing = facing,
+            tiltDeg = facing * (tiltMag + wobble),
+        )
+    }
+
+    /**
+     * ENTER：卡住的身体被吸/拽进树桩。
+     *
+     * 下沉与缩小用 quadIn（越吸越快），下沉量 0.45×heigh、缩到 0.55；
+     * 后 45% 再用 cubicIn 淡出，保证头/耳不会从桩底露出来，最后干净消失。
+     */
+    private fun rabitEnterPose(
+        localMs: Long,
+        toX: Float,
+        toY: Float,
+        heigh: Float,
+        facing: Float,
+    ): RabitPose {
+        val p = Ease.clamp01(localMs.toFloat() / RABIT_ENTER_MS.toFloat())
+        val sink = Ease.quadIn(p)
+        val y = toY + heigh * 0.45f * sink
+        val scale = 1f - 0.45f * Ease.quadIn(p)
+        val fade = Ease.clamp01((p - 0.55f) / 0.45f)
+        val alpha = 1f - Ease.cubicIn(fade)
+        return RabitPose(
+            x = toX,
+            y = y,
+            scale = scale,
+            alpha = alpha,
+            visibel = p < 1f,
+            mood = RabitMood.ENTER,
+            runPhase = 1f,
+            legSwing = 0f,
+            kick = 0f,
+            facing = facing,
+            tiltDeg = facing * 180f,
+        )
+    }
+
+    /**
+     * 旧归一化入口，名字保留但已重写为三阶段时间线的别名（overlay 已不再走它）。
+     * [t01] 是 0..1 的总进度：0.5 落在 STUCK，0.9 落在 ENTER；1.0 为已结束。
+     */
     fun rabitLeap(
         t01: Float,
         fromX: Float,
@@ -160,27 +421,7 @@ object Motion {
         heigh: Float,
     ): RabitPose {
         val t = Ease.clamp01(t01)
-        val x = fromX + (toX - fromX) * Ease.cubicOut(t)
-        val arc = 4f * t * (1f - t)
-        val y = fromY + (toY - fromY) * Ease.quadIn(t) - heigh * arc
-        val sink = Ease.quadIn((t - 0.72f) / 0.28f)
-        val scale = 1f - 0.45f * sink
-        val alpha = if (t >= 0.98f) 0f else 1f - 0.55f * sink
-        return RabitPose(x = x, y = y, scale = scale, alpha = alpha, visibel = t < 1f)
-    }
-
-    fun rabitPoseAt(
-        elapsingMs: Long,
-        fromX: Float,
-        fromY: Float,
-        toX: Float,
-        toY: Float,
-        heigh: Float,
-    ): RabitPose {
-        if (elapsingMs < 0L || elapsingMs >= RABIT_LEAP_MS) {
-            return RabitPose(fromX, fromY, 1f, 0f, false)
-        }
-        return rabitLeap(elapsingMs.toFloat() / RABIT_LEAP_MS.toFloat(), fromX, fromY, toX, toY, heigh)
+        return rabitPoseAt((t * RABIT_TOTAL_MS.toFloat()).toLong(), fromX, fromY, toX, toY, heigh)
     }
 }
 

@@ -166,7 +166,11 @@ fun ItemRow(
 
         // 爬山虎覆盖与相邻连接画在卡片上层（不接收指针）。颜色取主题，不写死。
         if (hasOverlay) {
-            val vineColor = MaterialTheme.colorScheme.primary
+            val scheme = MaterialTheme.colorScheme
+            val vineColor = scheme.primary
+            val vineAccent = scheme.secondary
+            val vineShade = scheme.scrim.copy(alpha = 0.36f)
+            val vineHighlight = scheme.secondary.copy(alpha = 0.44f)
             Canvas(
                 modifier = Modifier.matchParentSize().semantics {
                     contentDescription = when {
@@ -183,10 +187,29 @@ fun ItemRow(
                         color = vineColor,
                         strokeWidth = line,
                         anchor = groupVine?.isAnchor(item.id) == true,
+                        accent = vineAccent,
+                        shade = vineShade,
+                        highlight = vineHighlight,
                     )
                 }
-                if (connectedFromPrev) drawIvyPeek(downward = false, color = vineColor, strokeWidth = line)
-                if (connectedToNext) drawIvyPeek(downward = true, color = vineColor, strokeWidth = line)
+                if (connectedFromPrev) {
+                    drawIvyPeek(
+                        downward = false,
+                        color = vineColor,
+                        strokeWidth = line,
+                        shade = vineShade,
+                        highlight = vineHighlight,
+                    )
+                }
+                if (connectedToNext) {
+                    drawIvyPeek(
+                        downward = true,
+                        color = vineColor,
+                        strokeWidth = line,
+                        shade = vineShade,
+                        highlight = vineHighlight,
+                    )
+                }
             }
         }
     }

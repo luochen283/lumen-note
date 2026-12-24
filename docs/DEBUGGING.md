@@ -123,7 +123,7 @@ for row in con.execute(
 | 导出「成功」但条数少了 | 导出提示文案 | 达上限（5000 条）时提示写明「已达上限，超出部分未包含」并标 `truncated`；没有这句才是问题 |
 | 点快照说「校验没通过」 | 文件是否被外部改过 | `SnapshotStore.read` 用 `snapshotSha256` 比对，不符即失败；重抓可重建 |
 | 导出文件解析不了 | 写入方式 | 用的是 `"wt"` 截断写；旧文件更长时不会留尾（否则就是这里退化了） |
-| 应用装不上 | 装的是哪个包、签名对不对 | `INSTALL_PARSE_FAILED_NO_CERTIFICATES` = 拿了未签名的 release 包（0.1.0 时代）；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` = debug 与 release 签名不同，先 `adb uninstall dev.lumen.note`（清数据）。1.1.0 验机装 `dist/shiguang-1.1.0-release.apk`（已签名），要日志装 `dist/shiguang-1.1.0-debug.apk`；1.0.0 release → 1.1.0 release 同签名可覆盖装 |
+| 应用装不上 | 装的是哪个包、签名对不对 | `INSTALL_PARSE_FAILED_NO_CERTIFICATES` = 拿了未签名的 release 包（0.1.0 时代）；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` = debug 与 release 签名不同，先 `adb uninstall dev.lumen.note`（清数据）。1.2.0 验机装 `dist/shiguang-1.2.0-release.apk`（已签名），要日志装 `dist/shiguang-1.2.0-debug.apk`；1.0.0/1.1.0 release → 1.2.0 release 同签名可覆盖装（1.0.0→1.1.0/1.2.0 走 v3→v4） |
 | 便签没保存 | 草稿表与进程退出方式 | **1.1.0 起有草稿层**：`note_drafts` 每键入一次写一行；重开编辑器会提示「已恢复上次没写完的草稿」。若仍丢：看是否在「最后一次写盘之前」被杀（如实接受的边界，[[D-005]] §16.6）；正式保存后检查对应 `note_drafts` 行是否删除 |
 | 标题/正文没被抓取覆盖 | attempts 有没有 `SAVE/DEGRADED` | 有 = 抓取期间用户改过，这是保护不是失败 |
 | 输入含链接却只有一条 | `items.kind` / `Result.noteId` | P7 起应是**两条**（文字便签 + URL 条目，§12.2）；只有一条 = 走回旧 `AsLink` 了 |
@@ -139,12 +139,19 @@ for row in con.execute(
 | 拆分后没有藤蔓 / 「关联 N 篇」不出现 / 锚点不重 | `item_group_members` 有人吗；`TimelineUiState.linkCounts` 是否 combine 进来；`item_group_anchors` 有没有行 | **P10 起是组不是边**：自动 `CaptureService.submitSplit` → `groups.join([noteId, linkId])`；手动从顶栏「多选」选条目 → `joinItems`；角标 = 组内人数 − 1（对称）；**1.1.0 锚点**在 `item_group_anchors`，`join` 取选定顺序第一篇，`leave` 顺位；`TimelineUiState.groupVines` 是否带出看 `observeGroupMap`（[[D-005]] §16.4） |
 | 选了三条关联，第三次提示「已在同一组」 | 是不是 `added=0 && merged=0` | 这是**正常幂等**，不是失败：三条已经同组，`join` 没有可加可并的人。用户担心的「a-b、b-c、再 c-a 成环」在组模型下不存在（K53） |
 | 详情页点「关联文档」跳走后，返回一次就回到列表（不是退回上一篇） | `ShiguangNavHost.onOpenRelated` 的 `popUpTo` | P10 有意为之：`popUpTo(Routes.DETAIL){inclusive=true}` **替换**当前详情页，详情栈恒 1 层（[[D-005]] §15.5）；想线性回退是旧行为，已否决 |
-| 装 1.1.0 后旧数据丢了 | 是不是 `adb uninstall` 过、签名是否一致 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 只能靠卸载绕过，**卸载会清数据**。v3→v4（`MIGRATION_3_4`）可在真机用「先 1.0.0 release 再 `adb install -r` 1.1.0 release」验证（[[D-008]] 第 64 项，**未执行**）；v2→v3 仍只有 Robolectric 证据（K57） |
+| 装 1.1.0/1.2.0 后旧数据丢了 | 是不是 `adb uninstall` 过、签名是否一致 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 只能靠卸载绕过，**卸载会清数据**。v3→v4（`MIGRATION_3_4`）可在真机用「先 1.0.0 release 再 `adb install -r` 1.1.0/1.2.0 release」验证（[[D-008]] 第 64 项，**未执行**）；v2→v3 仍只有 Robolectric 证据（K57）。**1.2.0 的 Room schema 仍 v4，没有新迁移**；1.1.0→1.2.0 不应丢数据 |
 | 详情/列表出现「读取快照失败」或校验不符 | `items.snapshotFile` 后缀、文件是否存在 | 1.1.0 网页新快照是 `.md`；`SnapshotScreen` 按 `snapshotFile` 传 `fileName`。没传文件名的调用会按 `.md` 优先、`.html` 兜底（K56）。旧 `.html` 仍由 WebView 渲染 |
 | 网页抓取卡很久后才有结果 / 记了一条 `FETCH_HTTP DEGRADED` | Jina 是否可达（`r.jina.ai`）、网络/代理 | 1.1.0 默认先 Jina；失败会记 `DEGRADED` 再走本地（K/§16.7）。这是回退链不是失败；8s 连接超时是设计的上限，无 key/无开关是目前限制 |
 | 复制了文字但缓冲区没东西 | 是否「回到应用」时有焦点；是否被敏感判定拦下 | Android 10+ 只在有焦点时能读，读一次 `ADDED/DUPLICATE/SENSITIVE/UNSUPPORTED/EMPTY` 记在 `Shiguang` logcat；**不读原文**。`buffer_entries` 表与 `countByDigest` 可核对。Android 12+ 的系统提示不是我们的弹窗 |
 | 缓冲区点「存下」没成为条目 | 查 `CaptureCaller.BUFFER` 的结果与当前筛选盒子 | `TimelineViewModel.promoteBuffer` 走 `CaptureService.submitText(..., BUFFER)`，目标取 `captureTargetFor(filter.value)`；成功后才 `markPromoted`。导出 JSON 里**不会有** buffer/draft 表（这是口径，不是漏导） |
 | 深色顶栏还是一只鸟 / 没有灯 | `DoorbellBar` 的 dark 判据是 `background.luminance() < 0.5` | 不是 `isSystemInDarkTheme()`：设置里显式 ThemeMode.DARK 才改 background；`stateDescription` 深色「深色·灯」/ 浅色「浅色·铃」 |
+| 抽屉（玻璃门）关不掉 / 系统返回键退不出主页面 | `GLASS_DOOR_SCRIM_TAG` 遮罩是否存在；`drawerState.isOpen/targetValue`；`BackHandler(drawerOpenOrOpening)`；`swipeLeftTo` 是否挂在 `ModalDrawerSheet` | **P12 修**：`gesturesEnabled=false` 同时关掉库 Scrim 点击与 Escape（K62）；要显式遮罩 + 右→左滑 + 抽屉 `BackHandler`；回主页面先看抽屉是否被 `rememberDrawerState` 恢复成 Open（进时光流时已收回 Closed） |
+| 二级页系统返回卡死 / 白屏 | `ShiguangNavHost` 是否给该目的地挂 `NavBackHandler`；`popBackFromSecondary` 是否在 TIMELINE 上不 pop；编辑器是否先 `saveIfChanged` | **P12**：NavHost 自带返回只在栈 >1 时处理（K63）；9 个二级目的地统一 `BackHandler`；不靠 route 参数化字面相等；测试用 `LocalActivity.current as ComponentActivity` 调 `onBackPressedDispatcher` |
+| 标题/门牌还是无衬线或方框 | 打包字体是否进包：debug `res/font/lxgw_wenkai_tc_regular.ttf`、release `res/8G.ttf`；`ShiguangFonts.Display` 与 Theme 9 个 style；`R.font` 引用 | **P12 打包 LXGW WenKai TC Regular**（K64）；若 release 里找不到 `res/8G.ttf` = 没打包/被资源 shrink 或又被改名；单 Regular 必须 Normal，别请求 Bold；正文仍 Sans 是口径 |
+| 门牌「拾光」被状态栏/刘海挡住 | `GlassDoorMenu` 是否 `statusBarsPadding()` + 16dp 顶距；门内是否可滚 | **P12 修**（K66）；系统字号放大是否裁切见真机第 69 项 |
+| 深色壁灯还在晃 | `DoorbellBar` 的 shake 是否只在 dark=false 触发；sway/rotate 是否已删 | **P12**：灯只保留 `Motion.lampGlow` 3.8s 呼吸（用户反馈④）；还在晃可能是装了旧包（1.1.0）或 dark 判据错 |
+| 兔子直接跳进树桩 / 时长还是 0.76s | `Motion.RabitMood` 与 `RABIT_TOTAL_MS`（1640）；`DeleteRabitOverlay` 是否按总时长循环；`RABIT_LEAP_MS` 是否只是别名 | **P12 三阶段**（K67）：RUN 620 → STUCK 600 → ENTER 420，先兔后桩遮挡前半；旧包/旧测试是 760ms 抛物线 |
+| 列表滚动掉帧 / 档 3 卡顿 | 档 3 每卡约 27 片多层叶（K68）；`ItemRow` 覆盖层；`VineArt` 叶数/细脉 | 先减叶/细脉，别删语义与 testTag；真机第 71 项未验 |
 
 ---
 

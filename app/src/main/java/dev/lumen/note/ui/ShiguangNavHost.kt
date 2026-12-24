@@ -1,8 +1,10 @@
 package dev.lumen.note.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -16,6 +18,7 @@ import dev.lumen.note.feature.detail.SnapshotScreen
 import dev.lumen.note.feature.feeds.FeedSnapshotScreen
 import dev.lumen.note.feature.feeds.SubscriptionsScreen
 import dev.lumen.note.feature.notes.NoteEditorScreen
+import dev.lumen.note.feature.notes.NoteEditorViewModel
 import dev.lumen.note.feature.recycle.RecycleBinScreen
 import dev.lumen.note.feature.settings.SettingsScreen
 import dev.lumen.note.feature.timeline.TimelineScreen
@@ -111,6 +114,7 @@ fun ShiguangNavHost() {
                 onBack = { nav.popBackIfOn(Routes.AXIS) },
                 onOpenItem = { itemId -> nav.navigate(Routes.detail(itemId)) },
             )
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(Routes.SUBSCRIPTIONS) {
@@ -118,11 +122,13 @@ fun ShiguangNavHost() {
                 onBack = { nav.popBackIfOn(Routes.SUBSCRIPTIONS) },
                 onOpenSnapshot = { entryId -> nav.navigate(Routes.feedSnapshot(entryId)) },
             )
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(Routes.FEED_SNAPSHOT) { entry ->
             val entryId = entry.arguments?.getString("entryId").orEmpty()
             FeedSnapshotScreen(entryId = entryId, onBack = { nav.popBackIfOn(Routes.FEED_SNAPSHOT) })
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(Routes.SETTINGS) {
@@ -130,14 +136,17 @@ fun ShiguangNavHost() {
                 onBack = { nav.popBackIfOn(Routes.SETTINGS) },
                 onOpenRecycleBin = { nav.navigate(Routes.RECYCLE_BIN) },
             )
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(Routes.RECYCLE_BIN) {
             RecycleBinScreen(onBack = { nav.popBackIfOn(Routes.RECYCLE_BIN) })
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(Routes.BOXES) {
             BoxesScreen(onBack = { nav.popBackIfOn(Routes.BOXES) })
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(
@@ -155,11 +164,23 @@ fun ShiguangNavHost() {
                 },
             ),
         ) { entry ->
-            NoteEditorScreen(
-                itemId = entry.arguments?.getString("itemId"),
-                categoryId = entry.arguments?.getString("categoryId"),
-                onDone = { nav.popBackIfOn(Routes.NOTE_EDITOR) },
+            val itemId = entry.arguments?.getString("itemId")
+            val categoryId = entry.arguments?.getString("categoryId")
+            // 1.1.0：系统返回键也要走「返回即保存」。把 ViewModel 提到这里拿同一份实例，
+            // 交给屏幕显示、也交给 NavBackHandler 在 pop 之前调 saveIfChanged()。
+            val editor: NoteEditorViewModel = viewModel(
+                factory = NoteEditorViewModel.factory(itemId, categoryId),
             )
+            NoteEditorScreen(
+                itemId = itemId,
+                categoryId = categoryId,
+                onDone = { nav.popBackIfOn(Routes.NOTE_EDITOR) },
+                viewModel = editor,
+            )
+            NavBackHandler {
+                editor.saveIfChanged()
+                nav.popBackFromSecondary()
+            }
         }
 
         composable(Routes.DETAIL) { entry ->
@@ -181,6 +202,7 @@ fun ShiguangNavHost() {
                     }
                 },
             )
+            NavBackHandler { nav.popBackFromSecondary() }
         }
 
         composable(Routes.SNAPSHOT) { entry ->
@@ -189,8 +211,39 @@ fun ShiguangNavHost() {
                 itemId = itemId,
                 onBack = { nav.popBackIfOn(Routes.SNAPSHOT) },
             )
+            NavBackHandler { nav.popBackFromSecondary() }
         }
     }
+}
+
+/**
+ * 1.1.0：系统返回键的二级页出口。
+ *
+ * 用 Compose 库真实的 `androidx.activity.compose.BackHandler(enabled, onBack)` 注册，
+ * 它内部走 `LocalNavigationEventDispatcherOwner` / `OnBackPressedDispatcher`，后注册且
+ * enabled 的处理器优先。各目的地内容在 NavHost 自带返回处理器之后组合，所以系统返回
+ * 会先落到本屏的 [onBack]（例如编辑器先 saveIfChanged 再 pop）。
+ *
+ * **主页面（timeline）不挂这个处理器**：抽屉关着时返回键必须交回系统正常退出/退后台。
+ */
+@Composable
+private fun NavBackHandler(onBack: () -> Unit) {
+    BackHandler(true) { onBack() }
+}
+
+/**
+ * 1.1.0：系统返回键从任意二级页退回上一页。
+ *
+ * 与按钮用的 [popBackIfOn] 不同：参数化 route（`detail/{itemId}`、`note?...` 等）下
+ * `currentDestination.route` 的形态可能因库版本不同而是模式串或带参路径，系统返回不能
+ * 因字面不等就把事件吞掉。这里只守住底线——当前是主页面就绝不 pop（主页面不能被
+ * pop 成空栈/白屏），当前是任意二级页就 pop 一层。系统返回处理器只在对应二级页
+ * 组合时注册，回到主页面后随之 dispose，不会继续触发。
+ */
+private fun NavHostController.popBackFromSecondary() {
+    val current = currentDestination?.route ?: return
+    if (current == Routes.TIMELINE) return
+    popBackStack()
 }
 
 /**

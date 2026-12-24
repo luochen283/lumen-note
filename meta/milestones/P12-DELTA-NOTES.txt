@@ -1,0 +1,235 @@
+拾光（Shiguang）· P12 里程碑增量说明
+====================================
+
+里程碑：P12（1.2.0：抽屉卡死 / 返回修复 · 打包复古楷体 · 玻璃门/灯铃/爬山虎按参考图还原 ·
+        兔子奔跑→卡住蹬腿→钻入三阶段）
+日期：2026-12-24
+基线：P11 全量包（dist/shiguang-P11.zip，1.1.0）之后的一个全量快照；本包 = 当前全量源码 +
+      本 DELTA-NOTES。版本 1.2.0 / versionCode 4 / Room schema v4（无库表变化、无新迁移）。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、
+        meta/milestones。
+证据边界：本轮真人真机反馈来自用户自己装的 1.1.0；**开发机侧仍没有真机/模拟器，修复后的
+        1.2.0 尚未真机验证**。所有 UI、手势、动画、系统返回、字体显示与观感仍是
+        Robolectric 语义 + JVM 纯函数 + 构建验证；不要说「已真机验证」。
+
+零、这一轮用户说了什么（原话要点，按出现顺序）
+----------------------------------------------
+①「从左到右滑是正常的，但是你直接把在2级菜单从右往左滑回到主界面的逻辑顺手补上呗……
+   结果，因为一些奇妙的bug导致可以直接卡在2级菜单这里，无论是手势还是使用退出键，都没办法
+   返回主页面」
+②「导入和批量导入都没什么问题。走代理的话也是正确的，抓取到了正确的markdown文本」
+③「接下来这个就是设计问题。你按照示意图建模吧，也别考虑简化不简化了，按照你最大的努力去
+   还原一下。如果烘焙不支持的话，我们再继续讨论，其他的，显示方法」
+④「铃铛的动效是正常的，但是你把同样的逻辑套到灯上是什么意思……」
+⑤「字体没有正常显示，尤其是门的字体。当然，手写体还是复古体，这个你看着办」
+⑥「然后是关于兔子。兔子的话是奔跑→钻入停留（像是被自己的躯体卡住一样，蹬腿）→彻底进入
+   树桩。不是直接进去……同时的话，需要注意速度曲线」
+
+附图编号（用户）：图0/1 元素（不含兔子，含参考元素表 Day/Night：Conservatory Door /
+Door Lantern / Hanging Bell / Boston Ivy Elements）；图2/3 实际真机截图；图4 藤蔓参考
+（Vertical Connecting Stem / Subtle Corner Border / Heavy Wrapping Border / Header Frame /
+Tiny Accents）；图5 实际加入的爬山虎卡片。
+
+说明：反馈②是确认导入/批量导入与走代理抓取 Markdown 正常，不是缺陷；本轮没有改导入与抓取链
+（Jina/本地回落仍保持 P11 口径）。
+
+一、抽屉卡死与系统返回：右→左关菜单、遮罩、抽屉/二级页 BackHandler
+----------------------------------------------------------------
+1. 根因（三条叠加）：
+   - ModalNavigationDrawer(gesturesEnabled=false) 在关掉库手势的同时，也关掉了库的 Scrim
+     点击与 Escape 关闭（反编译 NavigationDrawerKt 确认）。
+   - NavHost 自带返回处理器只在回退栈 > 1 时启用。
+   - rememberDrawerState 是可保存状态，抽屉 Open 会在返回/重建时恢复。
+2. core/design/Gestures.kt：
+   - 新增 isCloseSwipe(totalDx, thresholdPx) = totalDx <= -thresholdPx、Modifier.swipeLeftTo、
+     SwipeGesture.CLOSE（与 BACK 共用 BACK_SWIPE_THRESHOLD_DP=64f，按 density 转 px）；
+   - 保留 swipeRightTo / isBackSwipe / SwipeGesture.BACK。
+3. feature/timeline/TimelineScreen.kt：
+   - ModalDrawerSheet 挂 .swipeLeftTo { drawerState.close() }；
+   - ModalNavigationDrawer 之后补只覆盖右半屏的透明可点遮罩（GLASS_DOOR_SCRIM_TAG =
+     "glass-door-scrim"，contentDescription「关闭菜单」），onClick 与 swipeLeftTo 都关抽屉；
+   - 进时光流时把恢复出来的 Open 收回 Closed：drawerOpenOrOpening = isOpen ||
+     targetValue == DrawerValue.Open；
+   - BackHandler(drawerOpenOrOpening) { drawerState.close() }，注册到真实库 API
+     androidx.activity.compose.BackHandler(enabled, onBack)；MainActivity 不需要改。
+4. ui/ShiguangNavHost.kt：
+   - 9 个二级目的地（axis / subscriptions / feed-snapshot / boxes / note / detail / snapshot /
+     settings / recycle）统一挂 NavBackHandler（同一个 BackHandler）；
+   - 系统返回在任意二级页走 popBackFromSecondary()；当前若是 TIMELINE 则不 pop（防白屏）；
+     不依赖参数化 route 字面相等；
+   - 编辑器提前取同一个 NoteEditorViewModel，先 editor.saveIfChanged() 再 pop；
+   - 原有按钮的 popBackIfOn(route) 保留防双 pop。
+5. 测试：新增 P12UiTest 5 条，见第七节。
+
+二、字体：打包 LXGW WenKai TC Regular（霞鶩文楷）
+------------------------------------------------
+1. 打包资源：
+   - app/src/main/res/font/lxgw_wenkai_tc_regular.ttf，13,110,528 B，SHA-256
+     4fcc5aec11cbbf737b0cfab7b63796f7f280087a7a656b2f13342cd5e5318d95；
+   - app/src/main/assets/fonts/ofl-lxgw-wenkai-tc.txt（4,390 B，SIL OFL 1.1 授权全文）；
+   - 来源 Google Fonts ofl/lxgwwenkaitc；cmap 22,401 码位，GB2312 一二级 6,763 常用简体
+     全覆盖，简繁字形有别。
+2. 接入：
+   - 新增 ui/theme/Fonts.kt：ShiguangFonts.Display =
+     FontFamily(Font(R.font.lxgw_wenkai_tc_regular, FontWeight.Normal))；
+   - Theme.kt 的 9 个 display/headline/title 样式全部用打包字、Normal 字重（只有一个
+     Regular，没有 Bold，避免假粗/缺字重）；正文/标签仍 SansSerif；
+   - ShiguangMarkdown.kt 的 h1..h6 改 ShiguangFonts.Display；
+   - 门牌「Menu」用 titleSmall.copy(fontSize=12.sp, lineHeight=16.sp)（打包字），门牌「拾光」
+     titleLarge，黑板 displaySmall——门/板书/标题整条链都用打包复古字。
+3. 体积与包内形态：
+   - APK 增约 8 MB（release 4,307,573 → 11,895,350 B）；
+   - release 内字体资源被压为 res/8G.ttf（13,110,528 B 原字节），assets 有 OFL 授权文本；
+     debug 内为 res/font/lxgw_wenkai_tc_regular.ttf。
+4. 旧文档同步：把「没有打包字体 / res/font 不存在 / FontFamily.Serif 系统字体」的当前口径
+   改为已打包，历史段落保留并注明「P12 已改」（docs/00、docs/04 §8.2/§16.5/§17.2、docs/05
+   F5、README）。
+
+三、门、灯、铃：按参考图重做
+---------------------------
+1. 新增 core/design/DoorArt.kt（约 1174 行）绘制玻璃门/门牌/门铃/壁灯。
+2. feature/menu/GlassDoorMenu.kt 重写：
+   - 旧式木框 3×4 玻璃格、下木裙板、左侧黄铜把手、右侧合页、木纹/高光；
+   - 昼夜判定 background.luminance() < 0.5f，夜间深木 + 玻璃暖黄；
+   - 中央深色吊挂黑板门牌「拾光」+「Menu」；右上爬山虎藤与卷须；
+   - 四块黑板入口（时光轴/订阅/盒子/设置）保留 testTag/语义/自适应/滚动；
+   - 用 statusBarsPadding() + 16dp 顶距修状态栏压门牌；
+   - 门背景用 drawWithCache + ImageBitmap 烘成位图缓存（不是逐帧路径，尺寸变化时重烘）。
+3. feature/timeline/DoorbellBar.kt：
+   - 顶栏元素 64×52dp；
+   - 浅色 = 老式门铃（右墙铁座 + 卷曲托架 + 钟形铃 + 舌 + 串珠拉绳/流苏，点击摇 520ms）；
+   - 深色 = 西式壁灯（左墙托板 + 鹅颈卷臂 + 灯顶盖 + 三格玻璃罩 + 暖光核 + 底座尖坠，
+     Motion.lampGlow 3.8s 呼吸）；
+   - **灯不再摇晃**（删除 sway/rotate，深色点击不启 shake，只开菜单）；
+   - 鸟/乌鸦仍按 BirdVisit 四阶段，停点适配新铃架/灯顶；语义与 testTag 保留。
+4. 颜色口径：门/灯/铃的绘制颜色部分是参考图艺术色（写在 DoorArt 中），不是全部取主题色；
+   这是按图还原的刻意选择。
+
+四、藤蔓 / 爬山虎：五裂叶多层重画、叶数 9/17/27
+----------------------------------------------
+1. core/design/VineArt.kt 大增：
+   - 五裂叶重画多层（落影 / 底色 / 左半暗部 / 右上高光 / 叶脉 / 分叉细脉 / 叶柄 / 轮廓）；
+   - drawBostonIvyLeaf / drawIvyNode / drawGroupIvyCoverage / drawIvyPeek 旧签名保留并新增重载；
+   - 覆盖档叶数 1/2/3 档 = 9/17/27 片（旧 2/4/5）；档 3 整条顶边藤框 + 左右垂约 76–80%；
+   - 连接段双股缠绕藤 + 3 叶 + 卷须仍在卡片顶/底 22dp 带；
+   - 时间轴新增 drawIvyTimelineVine（双股茎 + 圆结 + 卷须 + 交替五裂叶 + 少量暖点）；
+   - drawVineSpine 本体未改。
+2. core/design/ItemRow.kt：覆盖层色从主题取（primary/secondary/scrim），语义「同组藤蔓覆盖
+   N 档」「接上一张的藤蔓」「接下一张的藤蔓」原样保留；LinkedVineStrip「关联 N 篇」保留。
+3. feature/axis/AxisScreen.kt：用新藤与 8 参数节点/更精致衬底大叶，布局/文案/语义不变。
+4. 风险：档 3 每卡约 27 片多层叶，滚动绘制量增大；真机若掉帧先减叶/细脉。
+
+五、兔子删除动画：奔跑 → 卡住蹬腿 → 彻底进入树桩
+------------------------------------------------
+1. core/design/Motion.kt：
+   - 新增 RabitMood { ABSENT, RUN, STUCK, ENTER }；
+   - RABIT_RUN_MS = 620、RABIT_STUCK_MS = 600（前 200ms 翻转钻入 + 后 400ms 卡住蹬腿）、
+     RABIT_ENTER_MS = 420、RABIT_TOTAL_MS = 1640；
+   - RABIT_LEAP_MS 保留为兼容别名 = 1640（不再是 760ms 抛物线）；
+   - rabitPhaseAt / rabitPhaseProgressAt / rabitAnimationDone / rabitRunEase；
+   - RabitPose 旧字段 x / y / scale / alpha / visibel 保留，新字段 mood / runPhase /
+     legSwing / kick / facing / tiltDeg 带默认值；
+   - RUN 三段速度曲线：前 30% 三次加速、中 36% 匀速约 1.59 倍、后 34% 线性收速，C1 连续；
+     y 有轻微颠、腿摆；
+   - STUCK：翻转 180° 头下尾上，后腿 5 周期交替蹬（120ms/周期）+ 轻晃/拉扯；
+   - ENTER：加速下沉 / 缩小 / 淡出。
+2. feature/timeline/DeleteRabitOverlay.kt：
+   - 按总时长 1640ms 循环（16ms 帧），保留 DELETE_RABIT_TAG / 签名 / 夹取 / direction；
+   - drawRabit 支持腿摆/蹬腿/倾斜；
+   - 先兔后桩，让桩面遮住前半，只露屁股/尾巴/后腿（卡住感）。
+3. 测试：P11LayerTest 的旧「兔子抛物线」断言改为三阶段/曲线/腿摆/蹬腿/下沉/隐藏；旧的
+   rabidLeap(0.5).y < 0 语义已过时。
+4. 已知小风险：屏幕最上缘松手时树桩夹取顶距 10dp，卡住露出的后腿/屁股可能被屏顶裁掉；
+   未改夹取值（真机第 72 项看是否要加顶留白）。
+
+六、版本、构建、测试、lint
+--------------------------
+1. app/build.gradle.kts：versionCode = 4 / versionName = "1.2.0"；
+   ShiguangApp.APP_VERSION = "1.2.0"；scripts/build.ps1：$Version = '1.2.0'（保留 UTF-8 BOM
+   EF BB BF）。
+2. ShiguangDatabase：version 仍为 4，无库表变化、无新迁移（P12 只改 UI/字体/动画/返回）。
+3. 测试：252 用例 / 0 失败 / 0 错误 / 0 跳过，21 套件。
+4. lint：:app:lintDebug --rerun-tasks → BUILD SUCCESSFUL，0 errors / 4 warnings
+   （AndroidGradlePluginVersion ×1、NewerVersionAvailable ×3，依赖新版本提示）。
+   第一次因 P12UiTest 用 LocalContext.current as ComponentActivity 报 ContextCastToActivity
+   error，改 LocalActivity.current as ComponentActivity 后通过。
+
+七、测试改动（21 套件 252 用例）
+-------------------------------
+1. 新增 P12UiTest（5 条，实际通过）：
+   - Box.swipeLeftTo 方向探针（左→右不触发、右→左触发）；
+   - 抽屉打开点遮罩关，主页面铃可重开；
+   - 抽屉上右→左滑关，主页面不白屏；
+   - 菜单打开时系统返回先关抽屉，不 isFinishing、主页面仍在；
+   - 二级页系统返回回主页面且不白屏。
+   系统返回测试用 LocalActivity.current as ComponentActivity 调
+   onBackPressedDispatcher.onBackPressed()（lint 强制用 LocalActivity，不能用 LocalContext
+   强转）。
+2. P11LayerTest：兔子断言改写（三阶段 / 速度曲线 / 腿摆 / 蹬腿 / 下沉 / 隐藏），仍 19 条。
+3. P11 的 20 个套件计数全部保持不变：CaptureLayer 37 / CategoryLayer 12 / DataLayer 11 /
+   FetchPipeline 24 / FetchRetry 9 / P0Skeleton 5 / P5Layer 20 / P6Layer 28 / P6Ui 7 /
+   P7Layer 11 / P7Ui 4 / P8Ui 1 / P9Data 9 / P9Layer 8 / P9Ui 6 / SnapshotStore 17 /
+   UiRender 7 / P11Data 6 / P11Layer 19 / P11Ui 6；新增 P12Ui 5。
+4. 合计 252 用例 0 失败 0 错误 0 跳过（21 套件）。
+
+八、本轮证据（2026-12-24 本机实测）
+---------------------------------
+- 测试：:app:testDebugUnitTest --rerun --no-build-cache → 252 用例 0 失败 0 错误 0 跳过
+  （21 套件；XML 内部 timestamp 2026-12-24T10:42:32.623Z .. 2026-12-24T10:43:00.531Z，即
+  本地 18:42:32–18:43:00）。
+- debug APK：dist/shiguang-1.2.0-debug.apk，51,737,035 B，落盘 2026-12-24 18:43:07，
+  sha256 45ea8b26ae1c57c69fd4e1214ceea558fb612501abaf293da65a7361beda2e2e。
+- release APK（已签名）：dist/shiguang-1.2.0-release.apk，11,895,350 B，落盘
+  2026-12-24 18:45:42，sha256
+  61b8644ca5216832f35f84d210944358486b12dd1f287025f8fad68f1043a1b8。
+- 验签：apksigner verify --print-certs → EXIT=0，Signer #1 certificate DN:
+  CN=Shiguang Release, O=Shiguang, C=CN；certificate SHA-256:
+  c53a6fd0c18250dc11a542869392bc0bb37222c1eedbd8cc1bd0b4758d9fd326（与 keystore 一致）；
+  certificate SHA-1: f3023cd2531aa9ca4a81adf3d4c6843fadcff0ae。
+- 包内容：release 内 res/8G.ttf（13,110,528 B 原字体字节）与
+  assets/fonts/ofl-lxgw-wenkai-tc.txt（4,390 B）；debug 内
+  res/font/lxgw_wenkai_tc_regular.ttf。
+- lint：:app:lintDebug --rerun-tasks → BUILD SUCCESSFUL，0 errors / 4 warnings（最终一次已
+  确认）。
+- dist/SHA256SUMS.txt：6 行（1.2.0 debug/release 两包 + 旧 1.0.0/1.1.0 四包）。
+- 文档：README、docs/00 §0/§1/代码地图/§3/§4/§5/§6、docs/04 §8.2/§16 相关段/§17、
+  docs/05 K62–K68 与 F5、docs/DEVICE_TEST（有效 68 项 = 1–20、24–30、32–72）、
+  docs/DEBUGGING（P12 现象）均更新；meta/catalog.json 更新后
+  python meta/tools/index_docs.py --all 刷新指纹并重渲染 docs/DOCS-INDEX.md，--refs 校验
+  13 条一致。
+- 打包方式：python meta/tools/pack_milestone.py --milestone P12；连续两次打包 sha256 相同，
+  --verify 三条链（排序 / SHA256SUMS / MANIFEST）通过。**本说明所在 zip 的字节/sha 以文件
+  自身为准，不写进本说明（自指）。** 本地提交与推送状态见 docs/00 §0 状态行。
+- 时序：最后一轮 app/src 测试改动在 18:43 跑完；18:43 出 debug；18:45 出 release；之后只改
+  文档、catalog、README、index 与本说明（不影响 APK）。
+
+九、本轮没有做的事（不要当成已做）
+----------------------------------
+1. 没有真机 / 模拟器（开发机侧）：所有 UI、手势、删除区触边、动画帧率、系统返回、字体显示、
+   观感都只有纯函数 / Robolectric 语义 / 构建验证；**真机有效 68 项（1–20、24–30、32–72）
+   全部未执行**。本轮用户反馈来自其自装的 1.1.0，修复后的 1.2.0 尚未真机验证。
+2. 没有做变异检验（新增功能/断言与旧断言改写，不冒充做过）。
+3. 字体是单 Regular、无 Bold、未子集化（APK 增约 8 MB）；是否子集化/加粗待拍板。
+4. 主题切换时门烘焙缓存是否刷新、系统字号放大是否裁切、门牌是否被状态栏遮挡：待真机（69）。
+5. 兔子屏顶 10dp 夹取可能裁掉后腿/屁股（72）；未改夹取值。
+6. 档 3 每卡约 27 片多层叶的滚动帧率未验（71）；若掉帧先减叶/细脉。
+7. 没有新数据库迁移；v3→v4 的真机升级仍按第 64 项未执行。
+8. Jina 没有 API key 设置 / 功能开关 / 网络超时提示；连接超时 8s 是已知限制；旧订阅快照
+   仍是 HTML；旧网页快照 .html 只读兼容、不自动迁移。
+9. 缓冲区没有 LLM 接入（模型集成仍是后续主线）；「移出组」仍无 UI。
+10. dist/ 里旧 APK/zip 未删，别当成本轮产物；**GitHub 推送尚未做**（需要新 token，不写进
+    文件；是否发 1.2.0 Release 由用户决定）。
+
+十、下一步
+----------
+1. 有设备：按 docs/DEVICE_TEST.md 做有效 68 项（1–20、24–30、32–72），先做 P12 的 65–72
+   （抽屉卡死、遮罩、系统返回、打包字体、灯铃、设计还原、兔子三阶段），再做第 64 项
+   （1.0.0 release → 1.1.0/1.2.0 release，验 v3→v4 保留）与 50–59（划词/缓冲区/Jina）。
+   把日期、设备、APK sha、通过/失败项、traceId 填回 §3，再回来改 docs/00「未验证」。
+2. 推送代码：本地提交见 docs/00 §0 状态行；推送需新 token，不写进文件；是否发 1.2.0 GitHub
+   Release 由用户决定。
+3. 等用户拍板：字体是否子集化 / 是否加 Bold；Jina 是否要 API key/开关/超时提示；旧订阅
+   快照是否转 Markdown；旧网页快照 .html 兼容策略。没拍板前不擅自改口径。
+4. 后续主线仍是 LLM 集成；缓冲区「不进模型」的类型承诺见 docs/04 §16.1。

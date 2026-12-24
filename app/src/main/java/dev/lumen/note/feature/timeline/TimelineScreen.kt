@@ -1,5 +1,6 @@
 package dev.lumen.note.feature.timeline
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -42,10 +44,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -61,6 +69,7 @@ import dev.lumen.note.core.design.paperGrain
 import dev.lumen.note.core.design.boxColorOf
 import dev.lumen.note.core.design.boxDropTarget
 import dev.lumen.note.core.design.itemDragSource
+import dev.lumen.note.core.design.swipeLeftTo
 import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.connectedToNextIds
@@ -69,6 +78,9 @@ import dev.lumen.note.feature.menu.GlassDoorMenu
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/** 玻璃门菜单打开时右侧遮罩的 testTag：点罩或在罩上右→左滑都关闭菜单。 */
+const val GLASS_DOOR_SCRIM_TAG = "glass-door-scrim"
 
 /**
  * 时光流（[[D-005]] §8.4 屏幕 1）。
@@ -120,6 +132,20 @@ fun TimelineScreen(
     // 不用 P6 那个 RTL 翻转的招了；「半屏」由 ModalDrawerSheet 的 fillMaxWidth(0.5f) 给。
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    /**
+     * 1.1.0：抽屉是否已经打开或正在打开。系统返回键、点罩、右→左滑都认这一个条件：
+     * `isOpen` 要等开动画落定才为真，`targetValue == Open` 覆盖开动画中的那一小段，
+     * 免得刚拉开一点就按返回把应用退掉。
+     */
+    val drawerOpenOrOpening = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+
+    // 1.1.0：若上次进程在菜单开着时被杀（DrawerState 可能以 Open 存过），
+    // 回到时光流时先收回 Closed，不让首帧停在一个「菜单自己开着」的状态。
+    // 正常进入时本来就是 Closed，这个分支不会动。
+    LaunchedEffect(Unit) {
+        if (!drawerState.isClosed) drawerState.close()
+    }
 
     /**
      * 拖拽状态机。**整个屏幕共用一份**：拖拽源与落点通过它通信，
@@ -174,11 +200,21 @@ fun TimelineScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         // 1.1.0：关掉 Material 自带的抽屉手势。它跟「左→右返回 / 拖出屏幕删除」抢轨迹
-        // （真机反馈「拖条目到右边缘菜单莫名展开」）。手势统一由下面的 swipeRightTo 与拖拽控制器管。
+        // （真机反馈「拖条目到右边缘菜单莫名展开」）。手势统一由本文件的 swipeRightTo /
+        // swipeLeftTo 与拖拽控制器管；库自带手势关掉后它的 Scrim 点击也一并失效，
+        // 所以菜单打开时的点罩关闭由下面自己画的可点遮罩补上。
         gesturesEnabled = false,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.fillMaxWidth(0.5f),
+                modifier = Modifier
+                    .fillMaxWidth(0.5f)
+                    // 1.1.0：右→左滑 = 关玻璃门菜单回主页面。挂在半屏抽屉面上，
+                    // 不抢 GlassDoorMenu 内部的纵向滚动；纵向滚不消费水平判定。
+                    .swipeLeftTo {
+                        if (drawerState.targetValue == DrawerValue.Open) {
+                            scope.launch { drawerState.close() }
+                        }
+                    },
                 drawerContainerColor = MaterialTheme.colorScheme.background,
                 windowInsets = WindowInsets(0),
             ) {
@@ -383,6 +419,50 @@ fun TimelineScreen(
                     },
                 )
             }
+        }
+    }
+
+    // 1.1.0：玻璃门菜单打开时补一层可点遮罩（只盖右半屏，不挡左半屏的门牌）。
+    //
+    // 为什么需要自己补：`gesturesEnabled = false` 时库里的 Scrim 虽然画出来了，但它的
+    // onClick 回调会先检查 gesturesEnabled，等于「看得见、点不动」；用户真机就卡在
+    // 这个没有关闭按钮的抽屉里。遮罩放在 ModalNavigationDrawer 之后，叠在最上层；
+    // 右半屏才能点/右→左滑，左半屏的 GlassDoorMenu 仍然可点可滚。
+    if (drawerOpenOrOpening) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            Spacer(Modifier.weight(0.5f))
+            Surface(
+                onClick = {
+                    if (drawerState.targetValue == DrawerValue.Open) {
+                        scope.launch { drawerState.close() }
+                    }
+                },
+                modifier = Modifier
+                    .weight(0.5f)
+                    .fillMaxHeight()
+                    .testTag(GLASS_DOOR_SCRIM_TAG)
+                    .semantics {
+                        contentDescription = "关闭菜单"
+                        role = Role.Button
+                    }
+                    .swipeLeftTo {
+                        if (drawerState.targetValue == DrawerValue.Open) {
+                            scope.launch { drawerState.close() }
+                        }
+                    },
+                shape = MaterialTheme.shapes.small,
+                color = Color.Transparent,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+            ) {}
+        }
+    }
+
+    // 1.1.0：系统返回键（含手势返回/三键返回）在玻璃门菜单打开时先关菜单、留在主页面，
+    // 不退出应用、也不走到 NavHost 的 pop。只在菜单打开/正在打开时启用，关着时交回系统。
+    BackHandler(drawerOpenOrOpening) {
+        if (drawerState.targetValue == DrawerValue.Open) {
+            scope.launch { drawerState.close() }
         }
     }
 

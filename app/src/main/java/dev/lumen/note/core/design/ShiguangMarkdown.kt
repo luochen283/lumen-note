@@ -8,13 +8,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import dev.lumen.note.ui.theme.ShiguangFonts
 
 /**
  * Markdown 渲染胶水（[[D-005]] §8.6）。
@@ -49,7 +49,8 @@ fun ShiguangMarkdown(markdown: String, modifier: Modifier = Modifier) {
             // 1.1.0：库默认把 h1/h2/h5/h6 映射到 MaterialTheme.typography 的
             // displayLarge/displayMedium/headlineSmall/titleLarge；主题没定义时这些是
             // Material3 的系统无衬线（截图里「更大号的字体没有适配」）。
-            // 现在六个标题级别全部显式指定为衬线并收进正文比例，不再依赖主题恰好定义了哪些 style。
+            // 现在六个标题级别全部显式指定为打包的 LXGW WenKai 楷体（ShiguangFonts.Display）
+            // 并收进正文比例，不再依赖主题恰好定义了哪些 style。
             typography = markdownTypography(
                 h1 = markdownHeading(30, 44),
                 h2 = markdownHeading(26, 38),
@@ -70,11 +71,11 @@ fun ShiguangMarkdown(markdown: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Markdown 标题的统一字阶：衬线、正常字重、与正文成比例的六档。 */
+/** Markdown 标题的统一字阶：打包 LXGW WenKai 楷体、正常字重、与正文成比例的六档。 */
 @Composable
 private fun markdownHeading(sizeSp: Int, lineHeightSp: Int): TextStyle =
     MaterialTheme.typography.displaySmall.copy(
-        fontFamily = FontFamily.Serif,
+        fontFamily = ShiguangFonts.Display,
         fontWeight = FontWeight.Normal,
         fontSize = sizeSp.sp,
         lineHeight = lineHeightSp.sp,

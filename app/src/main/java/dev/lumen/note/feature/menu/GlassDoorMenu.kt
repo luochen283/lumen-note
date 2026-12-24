@@ -7,13 +7,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,11 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +31,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.lumen.note.core.design.drawBostonIvyLeaf
+import dev.lumen.note.core.design.doorBackdrop
+import dev.lumen.note.core.design.doorInk
+import dev.lumen.note.core.design.drawHangingPlaque
 import dev.lumen.note.ui.theme.ShiguangColors
 
 /** 左侧玻璃门菜单的 testTag。 */
@@ -44,15 +43,22 @@ const val GLASS_DOOR_MENU_TAG = "glass-door-menu"
 fun doorEntryTag(label: String): String = "door-entry-$label"
 
 /**
- * 左侧半屏「玻璃门」二级菜单（P7，1.1.0 改版）。
+ * 左侧半屏「玻璃门」二级菜单（P7；按参考图做的视觉还原）。
  *
- * 1.1.0 按用户第七轮要求（图 3）：门换成带门框 / 多格玻璃 / 横档 / 黄铜把手 / 右上爬山虎的
- * 咖啡厅门；每个入口是一块**向下悬挂的小黑板**（两根细绳吊在钉上，板色用墨板、字用粉笔色，
- * 字体走主题的衬线体）。以后加新入口 = 加一块黑板（改 `Column` 里多一行 `DoorEntry`），
- * 不是改一套布局数据。
+ * 按用户要求「按照示意图建模，不考虑简化」把参考图的 Conservatory Door 尽量还原：
+ * - 背景是一扇旧式木框玻璃门（木框线脚、3×4 窗格、下木裙板、左侧黄铜把手、右侧合页、
+ *   木纹/旧漆高光；浅色奶油/灰木、深色深木 + 玻璃透暖黄光）；
+ * - 右上沿门头爬到右门梃的波士顿常春藤（卷须 + 成簇五裂叶）；
+ * - 门中央吊挂一块深色黑板门牌：「拾光」+「Menu」，木框、双绳与圆钉；
+ * - 四块吊挂黑板入口保留「时光轴 / 订阅 / 盒子 / 设置」，高度自适应、整列纵向滚动。
  *
- * 黑板高度不再写死：用 `heightIn(min = ...)` + 文本内边距撑开，系统字号放大时板跟着长，
- * 不会被 64dp 的硬容器裁字（用户第七轮「更大号字体没适配」的同类问题，1.1.0 一并审掉）。
+ * 状态栏遮挡：抽屉由 TimelinesScreen 的 `ModalDrawerSheet(windowInsets = WindowInsets(0))` 给出，
+ * 内容从屏幕顶开始——门牌因此会被系统状态栏压住（真机截图）。这里用
+ * `Modifier.statusBarsPadding()`（Compose 的 WindowInsets 系统 insets）把整列内容推到状态栏
+ * 下方；门的背景画布不跟着缩，仍铺满抽屉。
+ *
+ * 门背景是静态层：在 `doorBackdrop` 里用 `drawWithCache` + `ImageBitmap` 烘成位图缓存，
+ * 滚动/重组时只贴图（与 PaperGrain.kt 同一套写法）。
  */
 @Composable
 fun GlassDoorMenu(
@@ -63,164 +69,30 @@ fun GlassDoorMenu(
     /** P9：订阅页（二级菜单里单独列出的一位）。 */
     onOpenSubscriptions: () -> Unit = {},
 ) {
-    val edge = MaterialTheme.colorScheme.outline
-    val glassFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
-    val shine = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    val grain = edge.copy(alpha = 0.16f)
-    val brass = MaterialTheme.colorScheme.secondary
-    val ivy = MaterialTheme.colorScheme.primary
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val ink = doorInk(dark)
 
     Box(modifier = modifier.fillMaxSize().testTag(GLASS_DOOR_MENU_TAG)) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-
-            // ---- 门框：外框 + 内框 + 木纹 ----
-            drawRoundRect(
-                color = brass.copy(alpha = 0.16f),
-                topLeft = Offset(w * 0.06f, h * 0.02f),
-                size = Size(w * 0.88f, h * 0.96f),
-                cornerRadius = CornerRadius(12.dp.toPx()),
-            )
-            drawRoundRect(
-                color = edge.copy(alpha = 0.55f),
-                topLeft = Offset(w * 0.06f, h * 0.02f),
-                size = Size(w * 0.88f, h * 0.96f),
-                cornerRadius = CornerRadius(12.dp.toPx()),
-                style = Stroke(width = 2.dp.toPx()),
-            )
-            drawRoundRect(
-                color = edge.copy(alpha = 0.30f),
-                topLeft = Offset(w * 0.105f, h * 0.055f),
-                size = Size(w * 0.79f, h * 0.89f),
-                cornerRadius = CornerRadius(8.dp.toPx()),
-                style = Stroke(width = 1.dp.toPx()),
-            )
-            for (i in 0 until 4) {
-                val y = h * (0.16f + i * 0.19f)
-                val wave = Path().apply {
-                    moveTo(w * 0.072f, y)
-                    quadraticTo(w * 0.083f, y - h * 0.025f, w * 0.076f, y + h * 0.04f)
-                }
-                drawPath(wave, grain, style = Stroke(width = 1.dp.toPx()))
-                drawPath(
-                    Path().apply {
-                        moveTo(w * 0.918f, y)
-                        quadraticTo(w * 0.929f, y - h * 0.025f, w * 0.922f, y + h * 0.04f)
-                    },
-                    grain,
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-            }
-
-            // ---- 玻璃芯（竖向渐变）与窗格：多格窗更像咖啡厅的门（图 3）----
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(glassFill.copy(alpha = 0.035f), glassFill.copy(alpha = 0.11f), glassFill.copy(alpha = 0.04f)),
-                    startY = h * 0.06f,
-                    endY = h * 0.94f,
-                ),
-                topLeft = Offset(w * 0.125f, h * 0.07f),
-                size = Size(w * 0.75f, h * 0.86f),
-                cornerRadius = CornerRadius(8.dp.toPx()),
-            )
-            // 竖横档（窗格）：两横一竖，细线低对比，不抢黑板字
-            val muntin = edge.copy(alpha = 0.20f)
-            drawLine(muntin, Offset(w * 0.50f, h * 0.07f), Offset(w * 0.50f, h * 0.93f), strokeWidth = 1.dp.toPx())
-            drawLine(muntin, Offset(w * 0.125f, h * 0.34f), Offset(w * 0.875f, h * 0.34f), strokeWidth = 1.dp.toPx())
-            drawLine(muntin, Offset(w * 0.125f, h * 0.68f), Offset(w * 0.875f, h * 0.68f), strokeWidth = 1.dp.toPx())
-            // 下踢脚板
-            drawRoundRect(
-                color = edge.copy(alpha = 0.14f),
-                topLeft = Offset(w * 0.16f, h * 0.915f),
-                size = Size(w * 0.68f, h * 0.032f),
-                cornerRadius = CornerRadius(4.dp.toPx()),
-            )
-
-            // 斜向高光（玻璃的薄涂感）
-            drawLine(
-                color = shine,
-                start = Offset(w * 0.20f, h * 0.80f),
-                end = Offset(w * 0.44f, h * 0.10f),
-                strokeWidth = 5.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = shine.copy(alpha = 0.4f),
-                start = Offset(w * 0.31f, h * 0.82f),
-                end = Offset(w * 0.52f, h * 0.16f),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-
-            // ---- 右侧黄铜把手：底板 + 竖条 + 圆钮 + 高光 ----
-            drawRoundRect(
-                color = brass.copy(alpha = 0.32f),
-                topLeft = Offset(w * 0.852f, h * 0.42f),
-                size = Size(w * 0.056f, h * 0.20f),
-                cornerRadius = CornerRadius(4.dp.toPx()),
-            )
-            drawLine(
-                color = brass,
-                start = Offset(w * 0.88f, h * 0.46f),
-                end = Offset(w * 0.88f, h * 0.62f),
-                strokeWidth = 2.5.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawCircle(color = brass, radius = 4.dp.toPx(), center = Offset(w * 0.88f, h * 0.54f))
-            drawCircle(color = shine.copy(alpha = 0.5f), radius = 1.2.dp.toPx(), center = Offset(w * 0.874f, h * 0.528f))
-
-            // 左侧合页螺钉
-            repeat(2) { i ->
-                val cy = if (i == 0) h * 0.22f else h * 0.78f
-                drawCircle(color = edge.copy(alpha = 0.45f), radius = 3.2.dp.toPx(), center = Offset(w * 0.08f, cy), style = Stroke(width = 1.dp.toPx()))
-                drawCircle(color = edge.copy(alpha = 0.5f), radius = 1.6.dp.toPx(), center = Offset(w * 0.08f, cy))
-            }
-
-            // ---- 右上角的爬山虎：一条短藤 + 四片叶（图 3 的元素）----
-            val ivyPath = Path().apply {
-                moveTo(w * 0.70f, h * 0.01f)
-                cubicTo(w * 0.76f, h * 0.05f, w * 0.84f, h * 0.06f, w * 0.93f, h * 0.12f)
-            }
-            drawPath(ivyPath, ivy.copy(alpha = 0.5f), style = Stroke(width = 2.dp.toPx()))
-            drawPath(ivyPath, ivy.copy(alpha = 0.85f), style = Stroke(width = 1.dp.toPx()))
-            drawBostonIvyLeaf(
-                center = Offset(w * 0.78f, h * 0.065f),
-                radius = 12.dp.toPx(),
-                rotationDeg = 38f,
-                fill = ivy.copy(alpha = 0.24f),
-                stroke = ivy.copy(alpha = 0.85f),
-                strokeWidth = 1.dp.toPx(),
-            )
-            drawBostonIvyLeaf(
-                center = Offset(w * 0.88f, h * 0.11f),
-                radius = 10.5.dp.toPx(),
-                rotationDeg = 68f,
-                fill = ivy.copy(alpha = 0.22f),
-                stroke = ivy.copy(alpha = 0.80f),
-                strokeWidth = 1.dp.toPx(),
-            )
-            drawBostonIvyLeaf(
-                center = Offset(w * 0.72f, h * 0.035f),
-                radius = 9.dp.toPx(),
-                rotationDeg = 22f,
-                fill = ivy.copy(alpha = 0.20f),
-                stroke = ivy.copy(alpha = 0.75f),
-                strokeWidth = 0.9.dp.toPx(),
-            )
+        Canvas(modifier = Modifier.matchParentSize().doorBackdrop(ink)) {
+            // 整扇门（木框/玻璃/爬山虎）已烘进 doorBackdrop 的位图缓存；这里不再逐帧画路径。
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                // 抽屉自身 windowInsets=0，这里补上系统状态栏高度，避免门牌被状态栏裁掉/压住。
+                // 额外 16dp 的顶距是兜底：万一某些设备/测试环境拿不到状态栏 insets，
+                // 加上 Spacer(8dp) 与门牌自身的吊绳/木框上沿，门牌板面仍落在状态栏（约 36dp）下方。
+                .statusBarsPadding()
+                .padding(top = 16.dp)
                 .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top,
         ) {
-            Spacer(Modifier.heightIn(min = 20.dp))
+            Spacer(Modifier.heightIn(min = 8.dp))
             DoorPlaque()
-            Spacer(Modifier.heightIn(min = 14.dp))
+            Spacer(Modifier.heightIn(min = 12.dp))
 
             // 从上到下：时光轴 → 订阅 → 盒子 → 设置；每块是一块吊着的小黑板。
             DoorEntry(label = "时光轴", onClick = onOpenTimeline)
@@ -230,72 +102,63 @@ fun GlassDoorMenu(
             DoorEntry(label = "盒子", onClick = onOpenBoxes)
             Spacer(Modifier.heightIn(min = 8.dp))
             DoorEntry(label = "设置", onClick = onOpenSettings)
+            Spacer(Modifier.heightIn(min = 24.dp))
         }
     }
 }
 
-/** 门楣上挂着的木牌：「拾光」+ 小字 Menu（图 3 的门牌）。 */
+/**
+ * 门中央吊挂的深色门牌：「拾光」+ 小字 Menu。
+ * 语义保留 contentDescription = "门牌 拾光"（P7/P8 测试口径），字走主题的
+ * [MaterialTheme.typography]（会被主题换成打包的复古字体）；"Menu" 用 letterSpacing。
+ */
 @Composable
 private fun DoorPlaque() {
-    val wood = MaterialTheme.colorScheme.secondary
-    val line = MaterialTheme.colorScheme.outline
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val ink = doorInk(dark)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 20.dp)
+            .heightIn(min = 80.dp)
             .semantics { contentDescription = "门牌 拾光" },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            // 两根吊绳 + 两颗钉
-            drawLine(line.copy(alpha = 0.55f), Offset(w * 0.30f, 0f), Offset(w * 0.35f, h * 0.20f), strokeWidth = 1.dp.toPx())
-            drawLine(line.copy(alpha = 0.55f), Offset(w * 0.70f, 0f), Offset(w * 0.65f, h * 0.20f), strokeWidth = 1.dp.toPx())
-            drawCircle(line.copy(alpha = 0.6f), radius = 1.4.dp.toPx(), center = Offset(w * 0.30f, 2.dp.toPx()))
-            drawCircle(line.copy(alpha = 0.6f), radius = 1.4.dp.toPx(), center = Offset(w * 0.70f, 2.dp.toPx()))
-            // 木牌
-            drawRoundRect(
-                color = wood.copy(alpha = 0.30f),
-                topLeft = Offset(w * 0.16f, h * 0.20f),
-                size = Size(w * 0.68f, h * 0.76f),
-                cornerRadius = CornerRadius(6.dp.toPx()),
-            )
-            drawRoundRect(
-                color = wood.copy(alpha = 0.75f),
-                topLeft = Offset(w * 0.16f, h * 0.20f),
-                size = Size(w * 0.68f, h * 0.76f),
-                cornerRadius = CornerRadius(6.dp.toPx()),
-                style = Stroke(width = 1.dp.toPx()),
-            )
+            drawHangingPlaque(ink)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            // 字落在黑板内（门牌画布上半留了吊绳与圆钉的位置）。
+            modifier = Modifier.padding(top = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top,
+        ) {
             Text(
                 text = "拾光",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 color = ShiguangColors.Chalk,
                 letterSpacing = 2.sp,
             )
-            Spacer(Modifier.width(6.dp))
             Text(
                 text = "Menu",
-                style = MaterialTheme.typography.labelSmall,
+                // 门牌上的小字也用打包的复古字（titleSmall 属标题族）；labelSmall 是正文无衬线，
+                // 放在门牌上会和「拾光」像两套字体。
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = ShiguangColors.Chalk.copy(alpha = 0.72f),
+                letterSpacing = 3.sp,
             )
         }
     }
 }
 
 /**
- * 一块吊着的小黑板。高度自适应（min 72dp + 文本内边距），大字号时板跟着长；
- * testTag 与语义 contentDescription / role 保留 P7 的口径（`doorEntryTag(label)`）。
+ * 一块吊着的小黑板（带木框）。高度自适应（min 72dp + 文本内边距），大字号时板跟着长；
+ * testTag 与语义 contentDescription / role 保留 P7/P9 的口径（`doorEntryTag(label)`）。
  */
 @Composable
 private fun DoorEntry(label: String, onClick: () -> Unit) {
-    val string = MaterialTheme.colorScheme.secondary
-    val board = ShiguangColors.Blackbord
-    val rim = MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val ink = doorInk(dark)
+    val cord = MaterialTheme.colorScheme.secondary
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -311,35 +174,82 @@ private fun DoorEntry(label: String, onClick: () -> Unit) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
-            val boardTop = h * 0.20f
-            val boardBottom = h * 0.98f
-            val left = w * 0.16f
-            val right = w * 0.84f
+            val u = 1.dp.toPx()
+            val boardTop = h * 0.17f
+            val boardBottom = h * 0.97f
+            val left = w * 0.14f
+            val right = w * 0.86f
+            val boardW = right - left
+            val boardH = boardBottom - boardTop
+            val frameT = 2.6f * u
+
             // 吊绳 + 两颗钉（黑板从上往下挂着）
-            drawLine(string.copy(alpha = 0.65f), Offset(w * 0.32f, 2.dp.toPx()), Offset(left + (right - left) * 0.18f, boardTop), strokeWidth = 1.dp.toPx())
-            drawLine(string.copy(alpha = 0.65f), Offset(w * 0.68f, 2.dp.toPx()), Offset(left + (right - left) * 0.82f, boardTop), strokeWidth = 1.dp.toPx())
-            drawCircle(string, radius = 1.6.dp.toPx(), center = Offset(w * 0.32f, 2.dp.toPx()))
-            drawCircle(string, radius = 1.6.dp.toPx(), center = Offset(w * 0.68f, 2.dp.toPx()))
-            // 粉笔板面
+            val pinL = Offset(w * 0.32f, 2.5f * u)
+            val pinR = Offset(w * 0.68f, 2.5f * u)
+            val eyeL = Offset(left + boardW * 0.16f, boardTop + 4f * u)
+            val eyeR = Offset(right - boardW * 0.16f, boardTop + 4f * u)
+            drawLine(ink.shad, Offset(pinL.x + u, pinL.y + u), Offset(eyeL.x + u, eyeL.y + u), strokeWidth = 1.4f * u)
+            drawLine(ink.shad, Offset(pinR.x + u, pinR.y + u), Offset(eyeR.x + u, eyeR.y + u), strokeWidth = 1.4f * u)
+            drawLine(cord.copy(alpha = 0.70f), pinL, eyeL, strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+            drawLine(cord.copy(alpha = 0.70f), pinR, eyeR, strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+            drawCircle(cord, radius = 1.7f * u, center = pinL)
+            drawCircle(cord, radius = 1.7f * u, center = pinR)
+
+            // 板后落影 + 木框（与门牌的框同一套颜色）
             drawRoundRect(
-                color = board,
-                topLeft = Offset(left, boardTop),
-                size = Size(right - left, boardBottom - boardTop),
-                cornerRadius = CornerRadius(5.dp.toPx()),
+                color = ink.shad,
+                topLeft = Offset(left + 1.4f * u, boardTop + 2.2f * u),
+                size = Size(boardW, boardH),
+                cornerRadius = CornerRadius(5f * u),
             )
             drawRoundRect(
-                color = rim,
+                color = ink.plackFrame,
                 topLeft = Offset(left, boardTop),
-                size = Size(right - left, boardBottom - boardTop),
-                cornerRadius = CornerRadius(5.dp.toPx()),
-                style = Stroke(width = 1.dp.toPx()),
+                size = Size(boardW, boardH),
+                cornerRadius = CornerRadius(5f * u),
+            )
+            drawLine(
+                color = ink.plackLight.copy(alpha = 0.55f),
+                start = Offset(left + 3f * u, boardTop + 1.6f * u),
+                end = Offset(right - 3f * u, boardTop + 1.6f * u),
+                strokeWidth = 0.9f * u,
+                cap = StrokeCap.Round,
+            )
+            // 粉笔板面
+            drawRoundRect(
+                color = ink.board,
+                topLeft = Offset(left + frameT, boardTop + frameT),
+                size = Size(boardW - frameT * 2f, boardH - frameT * 2f),
+                cornerRadius = CornerRadius(3.6f * u),
+            )
+            drawRoundRect(
+                color = ink.plackLight.copy(alpha = 0.30f),
+                topLeft = Offset(left + frameT + 1.2f * u, boardTop + frameT + 1.2f * u),
+                size = Size(boardW - frameT * 2f - 2.4f * u, boardH - frameT * 2f - 2.4f * u),
+                cornerRadius = CornerRadius(3f * u),
+                style = Stroke(width = 0.7f * u),
+            )
+            // 低对比的粉笔擦痕
+            drawLine(
+                color = ink.chalk.copy(alpha = 0.05f),
+                start = Offset(left + frameT + 8f * u, boardTop + boardH * 0.30f),
+                end = Offset(right - frameT - 10f * u, boardTop + boardH * 0.33f),
+                strokeWidth = 3f * u,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = ink.chalk.copy(alpha = 0.04f),
+                start = Offset(left + frameT + 12f * u, boardTop + boardH * 0.67f),
+                end = Offset(right - frameT - 8f * u, boardTop + boardH * 0.70f),
+                strokeWidth = 2.4f * u,
+                cap = StrokeCap.Round,
             )
             // 板槽（粉笔灰）
             drawLine(
-                color = rim.copy(alpha = 0.55f),
-                start = Offset(left + 6.dp.toPx(), boardBottom - 3.dp.toPx()),
-                end = Offset(right - 6.dp.toPx(), boardBottom - 3.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx(),
+                color = ink.chalk.copy(alpha = 0.16f),
+                start = Offset(left + frameT + 5f * u, boardBottom - frameT - 2f * u),
+                end = Offset(right - frameT - 5f * u, boardBottom - frameT - 2f * u),
+                strokeWidth = 1.5f * u,
                 cap = StrokeCap.Round,
             )
         }
@@ -348,7 +258,7 @@ private fun DoorEntry(label: String, onClick: () -> Unit) {
             style = MaterialTheme.typography.displaySmall,
             color = ShiguangColors.Chalk,
             letterSpacing = 2.sp,
-            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+            modifier = Modifier.padding(top = 9.dp, bottom = 2.dp),
         )
     }
 }

@@ -51,7 +51,8 @@ import dev.lumen.note.core.design.VinePeriod
 import dev.lumen.note.core.design.VineZoom
 import dev.lumen.note.core.design.drawBostonIvyLeaf
 import dev.lumen.note.core.design.drawIvyNode
-import dev.lumen.note.core.design.drawVineSpine
+import dev.lumen.note.core.design.drawIvyTendril
+import dev.lumen.note.core.design.drawIvyTimelineVine
 import dev.lumen.note.core.design.paperGrain
 import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.Item
@@ -286,24 +287,78 @@ private fun FilterFold(
 /** 两片大爬山虎叶的衬底。位置刻意偏出边界，只露出一部分，像纸上的水印。 */
 @Composable
 private fun IvyBackdrop() {
-    val fill = MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
-    val stroke = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+    val scheme = MaterialTheme.colorScheme
+    val fill = scheme.primary.copy(alpha = 0.065f)
+    val stroke = scheme.outline.copy(alpha = 0.22f)
+    val shade = scheme.scrim.copy(alpha = 0.10f)
+    val highlight = scheme.secondary.copy(alpha = 0.18f)
+    val tendril = scheme.outline.copy(alpha = 0.17f)
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val line = 1.dp.toPx()
+
+        // 左下：一片大叶 + 伴生小叶 + 一条卷须，作为纸面的水印。
+        drawIvyTendril(
+            start = Offset(-w * 0.02f, h * 0.76f),
+            reach = w * 0.20f,
+            lift = w * 0.12f,
+            dirX = 1f,
+            dirY = -1f,
+            color = tendril.copy(alpha = 0.14f),
+            strokeWidth = line,
+        )
         drawBostonIvyLeaf(
-            center = Offset(size.width * 0.08f, size.height * 0.88f),
-            radius = size.width * 0.30f,
+            center = Offset(w * 0.08f, h * 0.88f),
+            radius = w * 0.30f,
             rotationDeg = -32f,
             fill = fill,
             stroke = stroke,
-            strokeWidth = 1.dp.toPx(),
+            strokeWidth = line,
+            shade = shade,
+            highlight = highlight,
         )
         drawBostonIvyLeaf(
-            center = Offset(size.width * 0.96f, size.height * 0.14f),
-            radius = size.width * 0.22f,
+            center = Offset(w * 0.22f, h * 0.98f),
+            radius = w * 0.13f,
+            rotationDeg = 36f,
+            fill = fill.copy(alpha = 0.044f),
+            stroke = stroke.copy(alpha = 0.14f),
+            strokeWidth = line * 0.9f,
+            shade = shade,
+            highlight = highlight,
+        )
+
+        // 右上：另一片大叶 + 伴生小叶 + 一条反卷的须。
+        drawBostonIvyLeaf(
+            center = Offset(w * 0.96f, h * 0.14f),
+            radius = w * 0.22f,
             rotationDeg = 148f,
+            fill = fill.copy(alpha = 0.05f),
+            stroke = stroke.copy(alpha = 0.16f),
+            strokeWidth = line,
+            shade = shade,
+            highlight = highlight,
+        )
+        drawBostonIvyLeaf(
+            center = Offset(w * 0.82f, h * 0.055f),
+            radius = w * 0.10f,
+            rotationDeg = 208f,
             fill = fill.copy(alpha = 0.04f),
             stroke = stroke.copy(alpha = 0.12f),
-            strokeWidth = 1.dp.toPx(),
+            strokeWidth = line * 0.86f,
+            shade = shade,
+            highlight = highlight,
+        )
+        drawIvyTendril(
+            start = Offset(w * 0.86f, h * 0.19f),
+            reach = w * 0.09f,
+            lift = w * 0.05f,
+            dirX = -1f,
+            dirY = 1f,
+            color = tendril.copy(alpha = 0.12f),
+            strokeWidth = line * 0.82f,
         )
     }
 }
@@ -378,21 +433,30 @@ private fun VineBucketRow(
     onOpenItem: (String) -> Unit,
     onToggleExpand: () -> Unit,
 ) {
-    val vine = MaterialTheme.colorScheme.outline
-    val leafFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-    val leafStroke = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+    val scheme = MaterialTheme.colorScheme
+    val stem = scheme.onSurfaceVariant.copy(alpha = 0.64f)
+    val leafFill = scheme.primary.copy(alpha = 0.30f)
+    val leafStroke = scheme.primary.copy(alpha = 0.80f)
+    val leafShade = scheme.scrim.copy(alpha = 0.34f)
+    val leafHighlight = scheme.secondary.copy(alpha = 0.32f)
+    val leafAccent = scheme.secondary.copy(alpha = 0.58f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .drawBehind {
                 val cx = size.width / 2f
-                drawVineSpine(
+                drawIvyTimelineVine(
                     top = Offset(cx, -2f),
                     bottom = Offset(cx, size.height + 2f),
-                    color = vine.copy(alpha = 0.55f),
-                    width = 2.dp.toPx(),
-                    waves = 2,
+                    stemColor = stem,
+                    leafFill = leafFill,
+                    leafStroke = leafStroke,
+                    shade = leafShade,
+                    highlight = leafHighlight,
+                    accent = leafAccent,
+                    width = 2.3.dp.toPx(),
+                    waves = 3,
                     amplitude = 4.dp.toPx(),
                 )
             },
@@ -413,7 +477,9 @@ private fun VineBucketRow(
                                 radius = 15.dp.toPx(),
                                 fill = leafFill,
                                 stroke = leafStroke,
-                                strokeWidth = 1.2.dp.toPx(),
+                                strokeWidth = 1.15.dp.toPx(),
+                                shade = leafShade,
+                                highlight = leafHighlight,
                             )
                         }
                         .padding(horizontal = 18.dp, vertical = 4.dp),

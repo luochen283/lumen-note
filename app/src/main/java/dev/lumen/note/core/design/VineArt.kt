@@ -3,6 +3,8 @@ package dev.lumen.note.core.design
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -214,31 +216,117 @@ fun DrawScope.drawLinkedVineStack(count: Int, color: Color, strokeWidth: Float) 
 /**
  * 一片爬山虎叶的轮廓：五裂（左/右各两个侧裂 + 顶裂），基部在叶柄处收拢。
  *
- * [radius] 是名义半径：叶宽约 1.8r、高约 1.45r；轮廓顺时针从叶柄基画回叶柄基。
+ * 1.1.1 重画：叶形加宽并加深裂间凹口（原来侧裂像圆耳，现在有清楚的五裂尖），
+ * 叶宽约 1.8r、高约 1.45r；轮廓顺时针从叶柄基画回叶柄基。
  * 不用圆/椭圆近似——爬山虎的辨识度就在「五裂 + 裂间凹口」。
+ * [radius] 是名义半径，整片叶（含叶柄）约 1.05r 向下、0.78r 向上。
  */
 fun bostonIvyLeafPath(center: Offset, radius: Float): Path {
     val r = radius
     val cx = center.x
-    val baseY = center.y + r * 0.55f
+    val cy = center.y
     return Path().apply {
-        moveTo(cx, baseY)
+        moveTo(cx, cy + r * 0.64f)
+        // 左下裂片：外缘 → 叶尖 → 裂间凹口
+        cubicTo(cx - r * 0.17f, cy + r * 0.50f, cx - r * 0.50f, cy + r * 0.60f, cx - r * 0.76f, cy + r * 0.41f)
+        quadraticTo(cx - r * 0.91f, cy + r * 0.34f, cx - r * 0.89f, cy + r * 0.23f)
+        quadraticTo(cx - r * 0.86f, cy + r * 0.13f, cx - r * 0.74f, cy + r * 0.10f)
+        quadraticTo(cx - r * 0.65f, cy + r * 0.06f, cx - r * 0.56f, cy + r * 0.02f)
+        quadraticTo(cx - r * 0.50f, cy - r * 0.02f, cx - r * 0.44f, cy - r * 0.05f)
+        // 左上裂片：外缘 → 叶尖 → 靠顶裂的凹口
+        cubicTo(cx - r * 0.57f, cy - r * 0.12f, cx - r * 0.73f, cy - r * 0.32f, cx - r * 0.67f, cy - r * 0.50f)
+        quadraticTo(cx - r * 0.63f, cy - r * 0.61f, cx - r * 0.57f, cy - r * 0.53f)
+        quadraticTo(cx - r * 0.38f, cy - r * 0.39f, cx - r * 0.22f, cy - r * 0.28f)
+        quadraticTo(cx - r * 0.16f, cy - r * 0.23f, cx - r * 0.13f, cy - r * 0.19f)
+        // 顶裂片（叶尖是全叶最高点）
+        cubicTo(cx - r * 0.09f, cy - r * 0.40f, cx - r * 0.06f, cy - r * 0.67f, cx, cy - r * 0.78f)
+        // 右侧按左侧镜像画回叶柄基
+        cubicTo(cx + r * 0.06f, cy - r * 0.67f, cx + r * 0.09f, cy - r * 0.40f, cx + r * 0.13f, cy - r * 0.19f)
+        quadraticTo(cx + r * 0.16f, cy - r * 0.23f, cx + r * 0.22f, cy - r * 0.28f)
+        quadraticTo(cx + r * 0.38f, cy - r * 0.39f, cx + r * 0.57f, cy - r * 0.53f)
+        quadraticTo(cx + r * 0.63f, cy - r * 0.61f, cx + r * 0.67f, cy - r * 0.50f)
+        cubicTo(cx + r * 0.73f, cy - r * 0.32f, cx + r * 0.57f, cy - r * 0.12f, cx + r * 0.44f, cy - r * 0.05f)
+        quadraticTo(cx + r * 0.50f, cy - r * 0.02f, cx + r * 0.56f, cy + r * 0.02f)
+        quadraticTo(cx + r * 0.65f, cy + r * 0.06f, cx + r * 0.74f, cy + r * 0.10f)
+        quadraticTo(cx + r * 0.86f, cy + r * 0.13f, cx + r * 0.89f, cy + r * 0.23f)
+        quadraticTo(cx + r * 0.91f, cy + r * 0.34f, cx + r * 0.76f, cy + r * 0.41f)
+        cubicTo(cx + r * 0.50f, cy + r * 0.60f, cx + r * 0.17f, cy + r * 0.50f, cx, cy + r * 0.64f)
+        close()
+    }
+}
+
+/**
+ * 叶面左半的暗部（叶脉之间的水墨阴影）。
+ *
+ * 直接把「左侧半边轮廓」以叶脉汇点为原点缩到 0.86 倍：爬山虎叶从叶脉汇点看是星形，
+ * 缩完的边界必然整个落在原叶内，不依赖 clip，也不会从裂口处漏出去。
+ */
+private fun bostonIvyShadePath(center: Offset, radius: Float): Path {
+    val r = radius
+    val cx = center.x
+    val cy = center.y
+    val hub = Offset(cx, cy + r * 0.16f)
+    val scale = 0.86f
+    fun p(x: Float, y: Float): Offset {
+        val px = cx + x * r
+        val py = cy + y * r
+        return Offset(hub.x + (px - hub.x) * scale, hub.y + (py - hub.y) * scale)
+    }
+    return Path().apply {
+        moveTo(hub.x, hub.y)
+        val base = p(0f, 0.64f)
+        lineTo(base.x, base.y)
         // 左下裂片
-        cubicTo(cx - r * 0.30f, baseY - r * 0.15f, cx - r * 0.92f, baseY - r * 0.20f, cx - r * 0.86f, baseY - r * 0.55f)
-        // 左下 ↔ 左上之间的凹口
-        quadraticTo(cx - r * 0.58f, baseY - r * 0.62f, cx - r * 0.48f, baseY - r * 0.68f)
+        val a1 = p(-0.17f, 0.50f)
+        val a2 = p(-0.50f, 0.60f)
+        val a3 = p(-0.76f, 0.41f)
+        cubicTo(a1.x, a1.y, a2.x, a2.y, a3.x, a3.y)
+        val a4 = p(-0.91f, 0.34f)
+        val a5 = p(-0.89f, 0.23f)
+        quadraticTo(a4.x, a4.y, a5.x, a5.y)
+        val a6 = p(-0.86f, 0.13f)
+        val a7 = p(-0.74f, 0.10f)
+        quadraticTo(a6.x, a6.y, a7.x, a7.y)
+        val a8 = p(-0.65f, 0.06f)
+        val a9 = p(-0.56f, 0.02f)
+        quadraticTo(a8.x, a8.y, a9.x, a9.y)
+        val a10 = p(-0.50f, -0.02f)
+        val a11 = p(-0.44f, -0.05f)
+        quadraticTo(a10.x, a10.y, a11.x, a11.y)
         // 左上裂片
-        cubicTo(cx - r * 0.82f, baseY - r * 0.88f, cx - r * 0.72f, baseY - r * 1.22f, cx - r * 0.48f, baseY - r * 1.18f)
-        quadraticTo(cx - r * 0.28f, baseY - r * 1.02f, cx - r * 0.16f, baseY - r * 0.98f)
-        // 顶裂片
-        quadraticTo(cx - r * 0.22f, baseY - r * 1.36f, cx, baseY - r * 1.30f)
-        quadraticTo(cx + r * 0.22f, baseY - r * 1.36f, cx + r * 0.16f, baseY - r * 0.98f)
-        // 右上裂片
-        quadraticTo(cx + r * 0.28f, baseY - r * 1.02f, cx + r * 0.48f, baseY - r * 1.18f)
-        cubicTo(cx + r * 0.72f, baseY - r * 1.22f, cx + r * 0.82f, baseY - r * 0.88f, cx + r * 0.48f, baseY - r * 0.68f)
-        // 右下凹口与右下裂片
-        quadraticTo(cx + r * 0.58f, baseY - r * 0.62f, cx + r * 0.86f, baseY - r * 0.55f)
-        cubicTo(cx + r * 0.92f, baseY - r * 0.20f, cx + r * 0.30f, baseY - r * 0.15f, cx, baseY)
+        val a12 = p(-0.57f, -0.12f)
+        val a13 = p(-0.73f, -0.32f)
+        val a14 = p(-0.67f, -0.50f)
+        cubicTo(a12.x, a12.y, a13.x, a13.y, a14.x, a14.y)
+        val a15 = p(-0.63f, -0.61f)
+        val a16 = p(-0.57f, -0.53f)
+        quadraticTo(a15.x, a15.y, a16.x, a16.y)
+        val a17 = p(-0.38f, -0.39f)
+        val a18 = p(-0.22f, -0.28f)
+        quadraticTo(a17.x, a17.y, a18.x, a18.y)
+        val a19 = p(-0.16f, -0.23f)
+        val a20 = p(-0.13f, -0.19f)
+        quadraticTo(a19.x, a19.y, a20.x, a20.y)
+        // 顶裂左缘
+        val a21 = p(-0.09f, -0.40f)
+        val a22 = p(-0.06f, -0.67f)
+        val a23 = p(0f, -0.78f)
+        cubicTo(a21.x, a21.y, a22.x, a22.y, a23.x, a23.y)
+        close()
+    }
+}
+
+/** 右上裂片的叶面高光（一小片透亮的叶肉，边缘仍在轮廓内）。 */
+private fun bostonIvySheenPath(center: Offset, radius: Float): Path {
+    val r = radius
+    val cx = center.x
+    val cy = center.y
+    return Path().apply {
+        moveTo(cx + r * 0.10f, cy + r * 0.14f)
+        quadraticTo(cx + r * 0.22f, cy - r * 0.06f, cx + r * 0.28f, cy - r * 0.26f)
+        quadraticTo(cx + r * 0.40f, cy - r * 0.38f, cx + r * 0.52f, cy - r * 0.48f)
+        quadraticTo(cx + r * 0.44f, cy - r * 0.28f, cx + r * 0.38f, cy - r * 0.14f)
+        quadraticTo(cx + r * 0.27f, cy + r * 0.02f, cx + r * 0.12f, cy + r * 0.18f)
         close()
     }
 }
@@ -246,8 +334,9 @@ fun bostonIvyLeafPath(center: Offset, radius: Float): Path {
 /**
  * 画一片爬山虎叶：[rotationDeg] 绕 [center] 旋转。
  *
- * 叶脉 5 条从叶柄向五个裂片尖射；叶柄是一小段往下伸的线（重叠在藤干上）。
- * 先铺一层错位淡影、再正色、再描边——与 P9 银杏叶同样的三层画法，保证在莫兰迪底上有纸压感。
+ * 多层画法（图 4 的常春藤叶质感）：淡影 → 叶底色 → 左半暗部 → 右上高光 →
+ * 五条主叶脉（顶裂略粗；大叶另有分叉细脉）→ 柔边描线 → 清晰轮廓 → 叶柄短梗。
+ * 6 参数版本不另收暗部/高光色：暗部由 [stroke] 降透明得到，高光由 [fill] 得到。
  */
 fun DrawScope.drawBostonIvyLeaf(
     center: Offset,
@@ -257,61 +346,239 @@ fun DrawScope.drawBostonIvyLeaf(
     stroke: Color,
     strokeWidth: Float,
 ) {
-    val path = bostonIvyLeafPath(center, radius)
-    val r = radius
-    val hub = Offset(center.x, center.y + r * 0.12f)
-    val base = Offset(center.x, center.y + r * 0.55f)
-    val stemEnd = Offset(center.x, center.y + r * 1.0f)
-    val tips = listOf(
-        Offset(center.x - r * 0.80f, center.y - r * 0.02f),
-        Offset(center.x - r * 0.42f, center.y - r * 0.66f),
-        Offset(center.x, center.y - r * 0.78f),
-        Offset(center.x + r * 0.42f, center.y - r * 0.66f),
-        Offset(center.x + r * 0.80f, center.y - r * 0.02f),
+    drawBostonIvyLeaf(
+        center = center,
+        radius = radius,
+        rotationDeg = rotationDeg,
+        fill = fill,
+        stroke = stroke,
+        strokeWidth = strokeWidth,
+        shade = stroke.copy(alpha = stroke.alpha * 0.38f),
+        highlight = fill.copy(alpha = fill.alpha * 0.92f),
     )
+}
+
+/**
+ * 带独立暗部/高光色的爬山虎叶。与 6 参数版本同源，供卡片覆盖、时间轴与衬底使用。
+ *
+ * 颜色一律来自调用方；[shade] / [highlight] 的不透明度会被内部各层按比例相乘，
+ * 因此调用方可以用 `scrim.copy(alpha = …)` 控制深浅，深色模式不必另写一套色板。
+ */
+fun DrawScope.drawBostonIvyLeaf(
+    center: Offset,
+    radius: Float,
+    rotationDeg: Float,
+    fill: Color,
+    stroke: Color,
+    strokeWidth: Float,
+    shade: Color,
+    highlight: Color,
+) {
+    if (radius <= 0f || strokeWidth <= 0f) return
+    val r = radius
+    val cx = center.x
+    val cy = center.y
+    val body = bostonIvyLeafPath(center, radius)
+    val cast = bostonIvyLeafPath(Offset(cx + r * 0.06f, cy + r * 0.07f), r * 0.97f)
+    val shadePath = bostonIvyShadePath(center, radius)
+    val sheenPath = bostonIvySheenPath(center, radius)
+    val hub = Offset(cx, cy + r * 0.16f)
+    val base = Offset(cx, cy + r * 0.64f)
+    val stemTip = Offset(cx + r * 0.03f, cy + r * 1.04f)
+    val petiole = Path().apply {
+        moveTo(base.x, base.y)
+        cubicTo(cx - r * 0.01f, cy + r * 0.75f, cx + r * 0.06f, cy + r * 0.88f, stemTip.x, stemTip.y)
+    }
+    val tips = listOf(
+        Offset(cx - r * 0.78f, cy + r * 0.16f),
+        Offset(cx - r * 0.56f, cy - r * 0.45f),
+        Offset(cx, cy - r * 0.76f),
+        Offset(cx + r * 0.56f, cy - r * 0.45f),
+        Offset(cx + r * 0.78f, cy + r * 0.16f),
+    )
+    val veinColor = stroke.copy(alpha = stroke.alpha * 0.62f)
+    val twigColor = stroke.copy(alpha = stroke.alpha * 0.36f)
+    val outlined = stroke.copy(alpha = stroke.alpha * 0.92f)
+    val detail = radius >= 8.5.dp.toPx()
+
     rotate(rotationDeg, pivot = center) {
-        drawPath(path, fill.copy(alpha = 0.45f), style = Stroke(width = strokeWidth * 1.8f))
-        drawPath(path, fill)
-        tips.forEach { tip ->
+        // 淡影
+        drawPath(cast, shade.copy(alpha = shade.alpha * 0.20f))
+        // 叶底色
+        drawPath(body, fill)
+        // 左半暗部与右上高光
+        drawPath(shadePath, shade.copy(alpha = shade.alpha * 0.52f))
+        drawPath(sheenPath, highlight.copy(alpha = highlight.alpha * 0.62f))
+        // 叶柄（短梗）：先铺一道柔边，再画实线，视觉上像从藤上长出来
+        drawPath(
+            path = petiole,
+            color = stroke.copy(alpha = stroke.alpha * 0.18f),
+            style = Stroke(width = strokeWidth * 1.9f, cap = StrokeCap.Round),
+        )
+        drawPath(
+            path = petiole,
+            color = stroke.copy(alpha = stroke.alpha * 0.88f),
+            style = Stroke(width = strokeWidth * 0.86f, cap = StrokeCap.Round),
+        )
+        // 主叶脉：从叶脉汇点射向五个裂片尖
+        tips.forEachIndexed { index, tip ->
             drawLine(
-                color = stroke,
+                color = veinColor,
                 start = hub,
                 end = tip,
-                strokeWidth = strokeWidth * 0.55f,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                strokeWidth = strokeWidth * if (index == 2) 0.64f else 0.50f,
+                cap = StrokeCap.Round,
             )
         }
-        drawLine(stroke, base, stemEnd, strokeWidth = strokeWidth * 0.9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        drawPath(path, stroke, style = Stroke(width = strokeWidth))
+        // 大叶再加分叉细脉；小叶画了也看不清，干脆不加，避免糊成一团。
+        // 只画朝叶外的那一侧（朝叶心的一侧会越过叶缘），保证不依赖 clip 也不会探出叶子。
+        if (detail) {
+            tips.forEachIndexed { index, tip ->
+                if (index != 2) {
+                    val dx = tip.x - hub.x
+                    val dy = tip.y - hub.y
+                    val length = kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                    if (length > 0f) {
+                        val ux = dx / length
+                        val uy = dy / length
+                        val nx = -uy
+                        val ny = ux
+                        val sideSign = if (tip.x < center.x) -1f else 1f
+                        val mx = hub.x + dx * 0.55f
+                        val my = hub.y + dy * 0.55f
+                        val arm = r * 0.17f
+                        val forward = r * 0.11f
+                        drawLine(
+                            color = twigColor,
+                            start = Offset(mx, my),
+                            end = Offset(
+                                mx + sideSign * nx * arm + ux * forward,
+                                my + sideSign * ny * arm + uy * forward,
+                            ),
+                            strokeWidth = strokeWidth * 0.30f,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+        }
+        // 顶裂中脉上的一点亮色，让叶子不只是一块平涂
+        drawLine(
+            color = highlight.copy(alpha = highlight.alpha * 0.42f),
+            start = Offset(cx, cy - r * 0.20f),
+            end = Offset(cx, cy - r * 0.66f),
+            strokeWidth = strokeWidth * 0.30f,
+            cap = StrokeCap.Round,
+        )
+        // 叶脉汇点的小结
+        drawCircle(
+            color = stroke.copy(alpha = stroke.alpha * 0.72f),
+            radius = strokeWidth * 0.62f,
+            center = hub,
+        )
+        // 柔边 + 清晰轮廓
+        drawPath(
+            path = body,
+            color = stroke.copy(alpha = stroke.alpha * 0.18f),
+            style = Stroke(width = strokeWidth * 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawPath(
+            path = body,
+            color = outlined,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
-/** 爬山虎的「节」：一片正立的叶（时间轴节点用）。 */
+/** 爬山虎的「节」：三片叶托着一条小卷须，时间轴节点用。 */
 fun DrawScope.drawIvyNode(
     center: Offset,
     radius: Float,
     fill: Color,
     stroke: Color,
     strokeWidth: Float,
-) = drawBostonIvyLeaf(
-    center = center,
-    radius = radius,
-    rotationDeg = 0f,
-    fill = fill,
-    stroke = stroke,
-    strokeWidth = strokeWidth,
-)
+) {
+    drawIvyNode(
+        center = center,
+        radius = radius,
+        fill = fill,
+        stroke = stroke,
+        strokeWidth = strokeWidth,
+        shade = stroke.copy(alpha = stroke.alpha * 0.36f),
+        highlight = fill.copy(alpha = fill.alpha * 0.92f),
+    )
+}
+
+/**
+ * 带独立暗部/高光色的时间轴节点。
+ *
+ * 主叶仍正立、压在文字正后方；左右两片小叶向外探出，右上再带一条小卷须，
+ * 让「今天 / 09时」这类标签看起来是长在藤上的，而不是浮在一条线上。
+ * 三片叶都是低不透明度，文字仍读得清。
+ */
+fun DrawScope.drawIvyNode(
+    center: Offset,
+    radius: Float,
+    fill: Color,
+    stroke: Color,
+    strokeWidth: Float,
+    shade: Color,
+    highlight: Color,
+) {
+    if (radius <= 0f) return
+    drawBostonIvyLeaf(
+        center = Offset(center.x - radius * 0.58f, center.y + radius * 0.10f),
+        radius = radius * 0.50f,
+        rotationDeg = -56f,
+        fill = fill.copy(alpha = fill.alpha * 0.72f),
+        stroke = stroke.copy(alpha = stroke.alpha * 0.86f),
+        strokeWidth = strokeWidth * 0.82f,
+        shade = shade,
+        highlight = highlight,
+    )
+    drawBostonIvyLeaf(
+        center = Offset(center.x + radius * 0.60f, center.y + radius * 0.08f),
+        radius = radius * 0.46f,
+        rotationDeg = 60f,
+        fill = fill.copy(alpha = fill.alpha * 0.66f),
+        stroke = stroke.copy(alpha = stroke.alpha * 0.82f),
+        strokeWidth = strokeWidth * 0.78f,
+        shade = shade,
+        highlight = highlight,
+    )
+    drawBostonIvyLeaf(
+        center = center,
+        radius = radius,
+        rotationDeg = 0f,
+        fill = fill,
+        stroke = stroke,
+        strokeWidth = strokeWidth,
+        shade = shade,
+        highlight = highlight,
+    )
+    drawIvyTendril(
+        start = Offset(center.x + radius * 0.58f, center.y + radius * 0.02f),
+        reach = radius * 0.66f,
+        lift = radius * 0.46f,
+        dirX = 1f,
+        dirY = -1f,
+        color = stroke.copy(alpha = stroke.alpha * 0.56f),
+        strokeWidth = strokeWidth * 0.62f,
+    )
+}
 
 /**
  * 组内藤蔓的「覆盖档」画法（图 4）：档位由 `GroupVineInfo.vineLevel` 给，1 轻 / 2 中 / 3 重。
  *
- * - 1（Subtle Corner Border）：左上角一段弯藤 + 两片小叶；
- * - 2：左上 + 右上两角，沿左边再垂一小段（四片叶）；
- * - 3（Heavy Wrapping Border / Header Frame）：顶边一整条藤 + 左右两边各垂到一半，
- *   叶沿顶边与两侧分布（叶子覆盖在卡片边沿，像爬山虎爬满画框）。
+ * 档 1（Subtle Corner Border）：左上角一段蜿蜒藤 + 顶边几片叶，右上角一小段垂藤；
+ * 档 2：顶边左右两段藤、左上/右上角成簇，左右边各垂下一小段；
+ * 档 3（Heavy Wrapping Border / Header Frame）：整条顶边成藤框，左右边各垂到快到底，
+ * 叶沿顶边与两侧成簇分布，并有卷须和小光点。
  *
  * 画在卡片上层但透明底、不接收指针；颜色由调用方给主题色，不写死。
- * [anchor] 为真（组锚点）时在右上角加一枚金色小果点，作为「这一篇先被选定」的安静提示。
+ * [anchor] 为真（组锚点）时在右上角加一枚小果点，作为「这一篇先被选定」的安静提示。
+ * 4 参数版本保留原签名，用小果点直接用 [color] 派生；需要暖色果点/光点时用 7 参数版本，
+ * 由调用方（`ItemRow`）从 `MaterialTheme.colorScheme` 传入 accent / shade / highlight。
  */
 fun DrawScope.drawGroupIvyCoverage(
     level: Int,
@@ -319,81 +586,303 @@ fun DrawScope.drawGroupIvyCoverage(
     strokeWidth: Float,
     anchor: Boolean = false,
 ) {
+    drawGroupIvyCoverage(
+        level = level,
+        color = color,
+        strokeWidth = strokeWidth,
+        anchor = anchor,
+        accent = color,
+        shade = color.copy(alpha = color.alpha * 0.38f),
+        highlight = color.copy(alpha = color.alpha * 0.92f),
+    )
+}
+
+/**
+ * 带独立果点/暗部/高光色的覆盖档版本。颜色全部来自调用方；
+ * [accent] 用于锚点小果与克制的暖色小光点，阴影由 [shade]（通常是主题 scrim）按比例加深。
+ */
+fun DrawScope.drawGroupIvyCoverage(
+    level: Int,
+    color: Color,
+    strokeWidth: Float,
+    anchor: Boolean,
+    accent: Color,
+    shade: Color,
+    highlight: Color,
+) {
     if (level <= 0) return
     val w = size.width
     val h = size.height
-    val leafR = 7.5.dp.toPx()
-    val fillAlpha = if (level >= 3) 0.30f else 0.22f
-    val fill = color.copy(alpha = fillAlpha)
-    val stroke = color.copy(alpha = 0.85f)
-
-    // 顶边藤（档 1 只有左上角一小段）
-    val reach = when (level) {
-        1 -> w * 0.32f
-        2 -> w * 0.48f
-        else -> w
+    if (w <= 0f || h <= 0f) return
+    val safeLevel = level.coerceIn(1, 3)
+    val u = 1.dp.toPx()
+    val line = strokeWidth
+    val rBig = 7.5f * u
+    val rMid = 6.6f * u
+    val rSmall = 5.6f * u
+    val rTop = 6.9f * u
+    val fillAlpha = when (safeLevel) {
+        1 -> 0.28f
+        2 -> 0.30f
+        else -> 0.33f
     }
-    val topVine = Path().apply {
-        moveTo(0f, h * 0.16f)
-        cubicTo(0f, h * 0.04f, reach * 0.32f, 0f, reach, h * 0.02f)
-    }
-    drawPath(topVine, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
-    drawPath(topVine, stroke, style = Stroke(width = strokeWidth))
+    val leafFill = color.copy(alpha = color.alpha * fillAlpha)
+    val leafStroke = color.copy(alpha = color.alpha * 0.84f)
+    val topLeafY = { r: Float -> 1.15f * u + r * 0.80f }
+    val leaves = mutableListOf<IvyLeafSpec>()
+    val glints = mutableListOf<Offset>()
 
-    // 左侧垂藤（档 2 短、档 3 到半高）
-    if (level >= 2) {
-        val len = if (level == 2) h * 0.34f else h * 0.62f
-        val sideVine = Path().apply {
-            moveTo(0f, h * 0.14f)
-            cubicTo(strokeWidth * 3f, len * 0.35f, strokeWidth * 1.2f, len * 0.72f, strokeWidth * 2.6f, len)
+    when (safeLevel) {
+        1 -> {
+            val reach = w * 0.44f
+            val leftDrop = minOf(h * 0.34f, 40f * u)
+            val rightDrop = minOf(h * 0.28f, 32f * u)
+            val stem = Path().apply {
+                moveTo(0f, leftDrop)
+                cubicTo(2f * u, leftDrop * 0.55f, 0.4f * u, 9f * u, 2.4f * u, 4.6f * u)
+                quadraticTo(3.5f * u, 2.1f * u, 8.5f * u, 2.4f * u)
+                cubicTo(reach * 0.28f, 2.8f * u, reach * 0.44f, 6.6f * u, reach * 0.62f, 4.2f * u)
+                cubicTo(reach * 0.76f, 2.4f * u, reach * 0.88f, 5.4f * u, reach, 3.4f * u)
+            }
+            drawIvyStem(stem, color, line)
+            drawIvyTendril(
+                start = Offset(reach, 3.4f * u),
+                reach = 7.2f * u,
+                lift = 4.2f * u,
+                dirX = 1f,
+                dirY = 1f,
+                color = color.copy(alpha = color.alpha * 0.58f),
+                strokeWidth = line * 0.72f,
+            )
+            val right = Path().apply {
+                moveTo(w, 3.2f * u)
+                cubicTo(w - 3.6f * u, 5f * u, w - 0.8f * u, rightDrop * 0.5f, w - 2.2f * u, rightDrop)
+            }
+            drawIvyStem(right, color, line)
+            drawIvyTendril(
+                start = Offset(w - 2.2f * u, rightDrop),
+                reach = 5.8f * u,
+                lift = 3.4f * u,
+                dirX = -1f,
+                dirY = 1f,
+                color = color.copy(alpha = color.alpha * 0.56f),
+                strokeWidth = line * 0.66f,
+            )
+
+            leaves += IvyLeafSpec(Offset(rBig * 0.95f, topLeafY(rBig)), rBig, -34f)
+            leaves += IvyLeafSpec(Offset(w * 0.115f, topLeafY(rTop)), rTop, 38f)
+            leaves += IvyLeafSpec(Offset(w * 0.195f, topLeafY(rSmall)), rSmall, -18f, 0.94f)
+            leaves += IvyLeafSpec(Offset(w * 0.275f, topLeafY(rMid)), rMid, 42f, 0.96f)
+            leaves += IvyLeafSpec(Offset(w * 0.35f, topLeafY(rSmall)), rSmall, -26f, 0.90f)
+            leaves += IvyLeafSpec(Offset(rSmall * 0.82f, leftDrop * 0.48f), rSmall, -62f, 0.96f)
+            leaves += IvyLeafSpec(Offset(rMid * 0.80f, leftDrop * 0.82f), rMid, -88f, 0.92f)
+            leaves += IvyLeafSpec(Offset(w - rTop * 0.85f, topLeafY(rTop) + 1.6f * u), rTop, 34f, 0.96f)
+            leaves += IvyLeafSpec(Offset(w - rSmall * 0.85f, rightDrop * 0.78f), rSmall, 72f, 0.92f)
+
+            glints += Offset(w * 0.17f, 8.5f * u)
+            glints += Offset(w - 13f * u, 17f * u)
         }
-        drawPath(sideVine, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
-        drawPath(sideVine, stroke, style = Stroke(width = strokeWidth))
-    }
 
-    // 档 3：右侧也垂一半 + 整个顶边成框
-    if (level >= 3) {
-        val rightVine = Path().apply {
-            moveTo(w, h * 0.10f)
-            cubicTo(w - strokeWidth * 3f, h * 0.28f, w - strokeWidth * 1.4f, h * 0.46f, w - strokeWidth * 2.8f, h * 0.62f)
+        2 -> {
+            val reach = w * 0.62f
+            val leftDrop = minOf(h * 0.38f, 44f * u)
+            val rightDrop = minOf(h * 0.32f, 38f * u)
+            val leftStem = Path().apply {
+                moveTo(0f, leftDrop)
+                cubicTo(2f * u, leftDrop * 0.55f, 0.4f * u, 9f * u, 2.4f * u, 4.6f * u)
+                quadraticTo(3.5f * u, 2.1f * u, 8.5f * u, 2.4f * u)
+                cubicTo(reach * 0.28f, 2.8f * u, reach * 0.44f, 6.6f * u, reach * 0.62f, 4.2f * u)
+                cubicTo(reach * 0.76f, 2.4f * u, reach * 0.88f, 5.4f * u, reach, 3.4f * u)
+            }
+            drawIvyStem(leftStem, color, line)
+            drawIvyTendril(
+                start = Offset(reach, 3.4f * u),
+                reach = 7.0f * u,
+                lift = 4.2f * u,
+                dirX = 1f,
+                dirY = 1f,
+                color = color.copy(alpha = color.alpha * 0.58f),
+                strokeWidth = line * 0.72f,
+            )
+            drawIvyTendril(
+                start = Offset(2.6f * u, leftDrop * 0.64f),
+                reach = 5.6f * u,
+                lift = 3.2f * u,
+                dirX = 1f,
+                dirY = -1f,
+                color = color.copy(alpha = color.alpha * 0.50f),
+                strokeWidth = line * 0.62f,
+            )
+            val rightStem = Path().apply {
+                moveTo(w * 0.72f, 3.5f * u)
+                cubicTo(w * 0.82f, 2.2f * u, w * 0.92f, 6.2f * u, w - 8.5f * u, 2.5f * u)
+                quadraticTo(w - 3.5f * u, 2f * u, w - 2.6f * u, 5f * u)
+                cubicTo(w - 0.6f * u, 9f * u, w - 2f * u, rightDrop * 0.55f, w, rightDrop)
+            }
+            drawIvyStem(rightStem, color, line)
+            drawIvyTendril(
+                start = Offset(w - 2.8f * u, rightDrop * 0.62f),
+                reach = 5.6f * u,
+                lift = 3.2f * u,
+                dirX = -1f,
+                dirY = -1f,
+                color = color.copy(alpha = color.alpha * 0.50f),
+                strokeWidth = line * 0.62f,
+            )
+
+            leaves += IvyLeafSpec(Offset(rBig * 0.95f, topLeafY(rBig)), rBig, -34f)
+            leaves += IvyLeafSpec(Offset(w * 0.10f, topLeafY(rTop)), rTop, 34f)
+            leaves += IvyLeafSpec(Offset(w * 0.18f, topLeafY(rSmall)), rSmall, -16f)
+            leaves += IvyLeafSpec(Offset(w * 0.26f, topLeafY(rMid)), rMid, 38f)
+            leaves += IvyLeafSpec(Offset(w * 0.34f, topLeafY(rSmall)), rSmall, -22f)
+            leaves += IvyLeafSpec(Offset(w * 0.42f, topLeafY(rMid)), rMid, 30f)
+            leaves += IvyLeafSpec(Offset(w * 0.50f, topLeafY(rSmall)), rSmall, -28f)
+            leaves += IvyLeafSpec(Offset(w * 0.57f, topLeafY(rTop)), rTop, 14f)
+            leaves += IvyLeafSpec(Offset(w * 0.72f, topLeafY(rTop) + 0.6f * u), rTop, 46f)
+            leaves += IvyLeafSpec(Offset(w * 0.80f, topLeafY(rMid)), rMid, -18f)
+            leaves += IvyLeafSpec(Offset(w * 0.87f, topLeafY(rSmall)), rSmall, 32f)
+            leaves += IvyLeafSpec(Offset(w * 0.93f, topLeafY(rMid)), rMid, -28f)
+            leaves += IvyLeafSpec(Offset(w - rTop * 0.85f, topLeafY(rTop)), rTop, 44f)
+            leaves += IvyLeafSpec(Offset(rSmall * 0.82f, leftDrop * 0.46f), rSmall, -60f)
+            leaves += IvyLeafSpec(Offset(rMid * 0.80f, leftDrop * 0.82f), rMid, -88f)
+            leaves += IvyLeafSpec(Offset(w - rSmall * 0.86f, rightDrop * 0.48f), rSmall, 64f)
+            leaves += IvyLeafSpec(Offset(w - rMid * 0.82f, rightDrop * 0.82f), rMid, 78f)
+
+            glints += Offset(w * 0.14f, 9f * u)
+            glints += Offset(w * 0.36f, 10f * u)
+            glints += Offset(w * 0.64f, 7f * u)
+            glints += Offset(w - 14f * u, 20f * u)
         }
-        drawPath(rightVine, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
-        drawPath(rightVine, stroke, style = Stroke(width = strokeWidth))
+
+        else -> {
+            val leftDrop = minOf(h * 0.82f, h - 5f * u)
+            val rightDrop = minOf(h * 0.76f, h - 5f * u)
+            val stem = Path().apply {
+                moveTo(0f, leftDrop)
+                cubicTo(2f * u, leftDrop * 0.55f, 0.5f * u, 10f * u, 2.6f * u, 5f * u)
+                quadraticTo(3.8f * u, 2f * u, 8.5f * u, 2.4f * u)
+                cubicTo(w * 0.18f, 6.4f * u, w * 0.27f, 1.7f * u, w * 0.38f, 4f * u)
+                cubicTo(w * 0.48f, 6.2f * u, w * 0.56f, 1.8f * u, w * 0.66f, 4.1f * u)
+                cubicTo(w * 0.76f, 6.3f * u, w * 0.84f, 1.6f * u, w - 8.5f * u, 2.5f * u)
+                quadraticTo(w - 3.6f * u, 2f * u, w - 2.5f * u, 5f * u)
+                cubicTo(w - 0.6f * u, 10f * u, w - 2f * u, rightDrop * 0.55f, w, rightDrop)
+            }
+            drawIvyStem(stem, color, line)
+            drawIvyTendril(
+                start = Offset(w * 0.32f, topLeafY(rMid) + 2.4f * u),
+                reach = 7.2f * u,
+                lift = 4f * u,
+                dirX = 1f,
+                dirY = -1f,
+                color = color.copy(alpha = color.alpha * 0.58f),
+                strokeWidth = line * 0.72f,
+            )
+            drawIvyTendril(
+                start = Offset(3f * u, leftDrop * 0.50f),
+                reach = 5.8f * u,
+                lift = 3.4f * u,
+                dirX = 1f,
+                dirY = -1f,
+                color = color.copy(alpha = color.alpha * 0.52f),
+                strokeWidth = line * 0.64f,
+            )
+            drawIvyTendril(
+                start = Offset(w - 3f * u, rightDrop * 0.50f),
+                reach = 5.8f * u,
+                lift = 3.4f * u,
+                dirX = -1f,
+                dirY = -1f,
+                color = color.copy(alpha = color.alpha * 0.52f),
+                strokeWidth = line * 0.64f,
+            )
+
+            // 顶边：整条藤框（15 片叶）
+            leaves += IvyLeafSpec(Offset(rBig * 0.95f, topLeafY(rBig)), rBig, -32f)
+            leaves += IvyLeafSpec(Offset(w * 0.085f, topLeafY(rTop)), rTop, 34f)
+            leaves += IvyLeafSpec(Offset(w * 0.145f, topLeafY(rSmall)), rSmall, -14f)
+            leaves += IvyLeafSpec(Offset(w * 0.205f, topLeafY(rMid)), rMid, 42f)
+            leaves += IvyLeafSpec(Offset(w * 0.275f, topLeafY(rMid)), rMid, 28f)
+            leaves += IvyLeafSpec(Offset(w * 0.345f, topLeafY(rSmall)), rSmall, -20f)
+            leaves += IvyLeafSpec(Offset(w * 0.415f, topLeafY(rMid)), rMid, 38f)
+            leaves += IvyLeafSpec(Offset(w * 0.49f, topLeafY(rSmall)), rSmall, -26f)
+            leaves += IvyLeafSpec(Offset(w * 0.56f, topLeafY(rMid)), rMid, 18f)
+            leaves += IvyLeafSpec(Offset(w * 0.63f, topLeafY(rSmall)), rSmall, -34f)
+            leaves += IvyLeafSpec(Offset(w * 0.70f, topLeafY(rMid)), rMid, 42f)
+            leaves += IvyLeafSpec(Offset(w * 0.775f, topLeafY(rSmall)), rSmall, 10f)
+            leaves += IvyLeafSpec(Offset(w * 0.84f, topLeafY(rTop)), rTop, -26f)
+            leaves += IvyLeafSpec(Offset(w * 0.905f, topLeafY(rSmall)), rSmall, 40f)
+            leaves += IvyLeafSpec(Offset(w - rMid * 0.85f, topLeafY(rMid)), rMid, 46f)
+
+            // 左边：沿边下垂的 6 片叶（成簇、错落）
+            leaves += IvyLeafSpec(Offset(rSmall * 0.82f, leftDrop * 0.18f), rSmall, -56f)
+            leaves += IvyLeafSpec(Offset(rMid * 0.80f, leftDrop * 0.32f), rMid, -82f)
+            leaves += IvyLeafSpec(Offset(rSmall * 0.90f, leftDrop * 0.46f), rSmall, -100f)
+            leaves += IvyLeafSpec(Offset(rMid * 0.78f, leftDrop * 0.60f), rMid, -70f)
+            leaves += IvyLeafSpec(Offset(rSmall * 0.84f, leftDrop * 0.74f), rSmall, -88f)
+            leaves += IvyLeafSpec(Offset(rSmall * 0.78f, leftDrop * 0.88f), rSmall, -60f)
+
+            // 右边：同样沿边下垂，反向卷回
+            leaves += IvyLeafSpec(Offset(w - rSmall * 0.82f, rightDrop * 0.18f), rSmall, 56f)
+            leaves += IvyLeafSpec(Offset(w - rMid * 0.80f, rightDrop * 0.32f), rMid, 80f)
+            leaves += IvyLeafSpec(Offset(w - rSmall * 0.90f, rightDrop * 0.46f), rSmall, 100f)
+            leaves += IvyLeafSpec(Offset(w - rMid * 0.78f, rightDrop * 0.60f), rMid, 70f)
+            leaves += IvyLeafSpec(Offset(w - rSmall * 0.84f, rightDrop * 0.74f), rSmall, 88f)
+            leaves += IvyLeafSpec(Offset(w - rSmall * 0.78f, rightDrop * 0.88f), rSmall, 62f)
+
+            glints += Offset(w * 0.06f, 4.2f * u)
+            glints += Offset(w * 0.24f, 10f * u)
+            glints += Offset(w * 0.47f, 4f * u)
+            glints += Offset(w * 0.68f, 9f * u)
+            glints += Offset(w * 0.86f, 4.2f * u)
+            glints += Offset(3.4f * u, leftDrop * 0.44f)
+            glints += Offset(w - 3.6f * u, rightDrop * 0.56f)
+        }
     }
 
-    // 叶子：按档位沿边摆放，每片朝向不同角度
-    val leaves = mutableListOf<Pair<Offset, Float>>()
-    leaves.add(Offset(w * 0.13f, h * 0.11f) to 28f)
-    if (level == 1) {
-        leaves.add(Offset(w * 0.27f, h * 0.035f) to 62f)
-    } else {
-        leaves.add(Offset(w * 0.05f, h * 0.32f) to -30f)
-        leaves.add(Offset(w * 0.26f, h * 0.04f) to 58f)
-        leaves.add(Offset(w * 0.40f, h * 0.05f) to 96f)
-    }
-    if (level >= 3) {
-        leaves.add(Offset(w * 0.58f, h * 0.04f) to 82f)
-        leaves.add(Offset(w * 0.76f, h * 0.035f) to 108f)
-        leaves.add(Offset(w * 0.92f, h * 0.10f) to 136f)
-        leaves.add(Offset(w * 0.95f, h * 0.36f) to 168f)
-        leaves.add(Offset(w * 0.04f, h * 0.52f) to -52f)
-    }
-    leaves.forEach { (at, deg) ->
+    // 叶子画在藤茎之上；半透明底色让底下的文字仍然可读。
+    leaves.forEach { leaf ->
+        val opacity = leaf.opacity
         drawBostonIvyLeaf(
-            center = at,
-            radius = leafR,
-            rotationDeg = deg,
-            fill = fill,
-            stroke = stroke,
-            strokeWidth = strokeWidth * 0.8f,
+            center = leaf.at,
+            radius = leaf.radius,
+            rotationDeg = leaf.rotation,
+            fill = leafFill.copy(alpha = leafFill.alpha * opacity),
+            stroke = leafStroke.copy(alpha = leafStroke.alpha * opacity),
+            strokeWidth = line * (if (leaf.radius < 6.2f * u) 0.70f else 0.82f),
+            shade = shade.copy(alpha = shade.alpha * opacity),
+            highlight = highlight.copy(alpha = highlight.alpha * opacity),
         )
     }
-
-    if (anchor) {
+    // 克制的暖色小光点：对比不多，只在叶簇与藤茎的交接处点几下。
+    glints.forEach { point ->
         drawCircle(
-            color = Color(0xFFC9A86A).copy(alpha = 0.9f),
-            radius = 2.2.dp.toPx(),
-            center = Offset(w - 12.dp.toPx(), 12.dp.toPx()),
+            color = accent.copy(alpha = accent.alpha * 0.12f),
+            radius = 2.4f * u,
+            center = point,
+        )
+        drawCircle(
+            color = accent.copy(alpha = accent.alpha * 0.55f),
+            radius = 1f * u,
+            center = point,
+        )
+    }
+    // 锚点果：右上角的一枚小果 + 高光，保留原来的位置语义。
+    if (anchor) {
+        val fruit = Offset(w - 11.5f * u, 11.5f * u)
+        drawCircle(
+            color = accent.copy(alpha = accent.alpha * 0.20f),
+            radius = 4.2f * u,
+            center = fruit,
+        )
+        drawCircle(
+            color = accent.copy(alpha = accent.alpha * 0.92f),
+            radius = 2.2f * u,
+            center = fruit,
+        )
+        drawCircle(
+            color = highlight.copy(alpha = highlight.alpha * 0.62f),
+            radius = 0.8f * u,
+            center = Offset(fruit.x - 0.7f * u, fruit.y - 0.8f * u),
         )
     }
 }
@@ -402,27 +891,367 @@ fun DrawScope.drawGroupIvyCoverage(
  * 相邻同组卡片的「中间露出一点藤蔓」。
  *
  * [downward] 为真 = 从卡片底边向下伸（连向下一张）；为假 = 从卡片顶边向上伸（接上一张）。
- * 每段是一小截弯茎 + 一片小叶，画在卡片上/下边沿；两张卡片的段隔着 8dp 间距相望，
- * 视觉上像同一根藤从卡片背后爬过去（图 5）。
+ * 1.1.1 起不只是单线 + 一片叶：弯曲的双线藤茎、2~3 片五裂叶和一条卷须全部收在卡片
+ * 顶/底边 22dp 的带状区域里，叶柄短梗还能接回茎上。两张卡片的段隔着 8dp 间距相望，
+ * 视觉上像同一根藤从卡片背后爬过去。尺寸是整卡，所以这里的 22dp 一定落在 View 内。
+ * 3/5 参数版本都以 [color] 为基准；5 参数版本允许调用方另外传暗部色与高光色。
  */
 fun DrawScope.drawIvyPeek(downward: Boolean, color: Color, strokeWidth: Float) {
-    val cx = size.width * 0.5f
-    val h = size.height
-    val edgeY = if (downward) h else 0f
-    val innerY = if (downward) h - 16.dp.toPx() else 16.dp.toPx()
-    val stem = Path().apply {
-        moveTo(cx, innerY)
-        cubicTo(cx + strokeWidth * 4f, (innerY + edgeY) / 2f, cx - strokeWidth * 3f, (innerY + edgeY) / 2f, cx, edgeY)
-    }
-    drawPath(stem, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
-    drawPath(stem, color.copy(alpha = 0.85f), style = Stroke(width = strokeWidth))
-    val leafY = if (downward) h - 7.dp.toPx() else 7.dp.toPx()
-    drawBostonIvyLeaf(
-        center = Offset(cx + 4.dp.toPx(), leafY),
-        radius = 4.5.dp.toPx(),
-        rotationDeg = if (downward) 152f else -28f,
-        fill = color.copy(alpha = 0.24f),
-        stroke = color.copy(alpha = 0.8f),
-        strokeWidth = strokeWidth * 0.8f,
+    drawIvyPeek(
+        downward = downward,
+        color = color,
+        strokeWidth = strokeWidth,
+        shade = color.copy(alpha = color.alpha * 0.36f),
+        highlight = color.copy(alpha = color.alpha * 0.90f),
     )
+}
+
+fun DrawScope.drawIvyPeek(
+    downward: Boolean,
+    color: Color,
+    strokeWidth: Float,
+    shade: Color,
+    highlight: Color,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val cx = w * 0.5f
+    val u = 1.dp.toPx()
+    val depth = 22f * u
+    val edgeY = if (downward) h else 0f
+    val innerY = if (downward) h - depth else depth
+    val dir = if (downward) 1f else -1f
+    val leafFill = color.copy(alpha = color.alpha * 0.28f)
+    val leafStroke = color.copy(alpha = color.alpha * 0.86f)
+
+    // 主茎：从卡片内部弯向边缘，两端都回到中线，和相邻卡片的段接得上。
+    val mainStem = Path().apply {
+        moveTo(cx, innerY)
+        cubicTo(
+            cx + 5f * u, innerY + dir * depth * 0.34f,
+            cx - 5f * u, innerY + dir * depth * 0.68f,
+            cx, edgeY,
+        )
+    }
+    drawIvyStem(mainStem, color, strokeWidth)
+
+    // 第二股细藤：与主茎在中间交叉，形成缠绕的「双线」而不是永远平行的两根线。
+    val twinStem = Path().apply {
+        moveTo(cx + 1.4f * u, innerY)
+        cubicTo(
+            cx + 6.2f * u, innerY + dir * depth * 0.30f,
+            cx - 3.6f * u, innerY + dir * depth * 0.70f,
+            cx + 1.4f * u, edgeY,
+        )
+    }
+    drawPath(
+        path = twinStem,
+        color = color.copy(alpha = color.alpha * 0.46f),
+        style = Stroke(width = strokeWidth * 0.58f, cap = StrokeCap.Round),
+    )
+
+    // 卷须：向上接时往上卷，向下接时往下垂；都在 22dp 带内。
+    drawIvyTendril(
+        start = Offset(cx + 0.9f * u, edgeY - dir * 16.4f * u),
+        reach = 6.4f * u,
+        lift = 4f * u,
+        dirX = 1f,
+        dirY = -dir,
+        color = color.copy(alpha = color.alpha * 0.56f),
+        strokeWidth = strokeWidth * 0.64f,
+    )
+
+    // 三片叶：以边缘为基准横向/纵向排开；向下接时绕水平镜像，方向保持自然。
+    val leafA = Offset(cx - 6.2f * u, edgeY - dir * 8.8f * u)
+    val leafB = Offset(cx + 5.2f * u, edgeY - dir * 11.8f * u)
+    val leafC = Offset(cx + 1.9f * u, edgeY - dir * 5f * u)
+    val rotA = if (downward) 244f else -64f
+    val rotB = if (downward) 108f else 72f
+    val rotC = if (downward) 215f else -35f
+
+    drawBostonIvyLeaf(
+        center = leafC,
+        radius = 3f * u,
+        rotationDeg = rotC,
+        fill = leafFill.copy(alpha = leafFill.alpha * 0.92f),
+        stroke = leafStroke.copy(alpha = leafStroke.alpha * 0.92f),
+        strokeWidth = strokeWidth * 0.62f,
+        shade = shade,
+        highlight = highlight,
+    )
+    drawBostonIvyLeaf(
+        center = leafA,
+        radius = 5f * u,
+        rotationDeg = rotA,
+        fill = leafFill,
+        stroke = leafStroke,
+        strokeWidth = strokeWidth * 0.72f,
+        shade = shade,
+        highlight = highlight,
+    )
+    drawBostonIvyLeaf(
+        center = leafB,
+        radius = 4.2f * u,
+        rotationDeg = rotB,
+        fill = leafFill,
+        stroke = leafStroke,
+        strokeWidth = strokeWidth * 0.70f,
+        shade = shade,
+        highlight = highlight,
+    )
+}
+
+// =====================================================================
+// 1.1.1：公共小部件
+// =====================================================================
+
+/** 覆盖档里一片叶的规格；只为把「摆叶列表」与「按列表绘制」分开，不对外暴露。 */
+private data class IvyLeafSpec(
+    val at: Offset,
+    val radius: Float,
+    val rotation: Float,
+    val opacity: Float = 1f,
+)
+
+/**
+ * 一根藤茎的三层画法：低透明度宽阴影 + 主色藤身 + 细高光。
+ * 调用方传完整颜色即可；三层宽度与透明度都相对 [strokeWidth] 缩放。
+ */
+private fun DrawScope.drawIvyStem(path: Path, color: Color, strokeWidth: Float) {
+    if (strokeWidth <= 0f) return
+    drawPath(
+        path = path,
+        color = color.copy(alpha = color.alpha * 0.16f),
+        style = Stroke(width = strokeWidth * 2.3f, cap = StrokeCap.Round),
+    )
+    drawPath(
+        path = path,
+        color = color.copy(alpha = color.alpha * 0.82f),
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+    )
+    drawPath(
+        path = path,
+        color = color.copy(alpha = color.alpha * 0.28f),
+        style = Stroke(width = strokeWidth * 0.42f, cap = StrokeCap.Round),
+    )
+}
+
+/**
+ * 画一条卷须：先朝 [dirX] 方向伸出去，再绕一个卷、回勾一点。
+ *
+ * [reach] 是伸出的水平距离，[lift] 是卷曲的上下幅度；[dirX] / [dirY] 为 ±1，
+ * 用来镜像方向（例如从卡片顶边向上接时 dirY = +1，从底边向下垂时 dirY = -1）。
+ * 颜色与线宽由调用方给；在卡片覆盖层里通常传主题色和主题色低透明度。
+ */
+fun DrawScope.drawIvyTendril(
+    start: Offset,
+    reach: Float,
+    lift: Float,
+    dirX: Float,
+    dirY: Float,
+    color: Color,
+    strokeWidth: Float,
+) {
+    if (reach <= 0f || lift <= 0f || strokeWidth <= 0f) return
+    val path = ivyTendrilPath(start, reach, lift, dirX, dirY)
+    drawPath(
+        path = path,
+        color = color.copy(alpha = color.alpha * 0.26f),
+        style = Stroke(width = strokeWidth * 1.8f, cap = StrokeCap.Round),
+    )
+    drawPath(
+        path = path,
+        color = color,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+    )
+}
+
+/** 卷须路径：在局部坐标里向右上伸，再用五次二次曲线绕成卷。 */
+private fun ivyTendrilPath(
+    start: Offset,
+    reach: Float,
+    lift: Float,
+    dirX: Float,
+    dirY: Float,
+): Path {
+    fun point(along: Float, rise: Float) = Offset(
+        start.x + dirX * reach * along,
+        start.y + dirY * lift * rise,
+    )
+    val a = point(0.55f, -0.18f)
+    val b = point(1.00f, -0.28f)
+    val c = point(1.20f, 0.10f)
+    val d = point(0.92f, 0.24f)
+    val e = point(0.68f, 0.28f)
+    val f = point(0.62f, -0.02f)
+    val g = point(0.58f, -0.30f)
+    val h = point(0.84f, -0.40f)
+    val i = point(0.98f, -0.42f)
+    val j = point(1.02f, -0.22f)
+    return Path().apply {
+        moveTo(start.x, start.y)
+        quadraticTo(a.x, a.y, b.x, b.y)
+        quadraticTo(c.x, c.y, d.x, d.y)
+        quadraticTo(e.x, e.y, f.x, f.y)
+        quadraticTo(g.x, g.y, h.x, h.y)
+        quadraticTo(i.x, i.y, j.x, j.y)
+    }
+}
+
+/**
+ * 时间轴中轴藤：波状主茎 + 交缠的细副茎 + 沿茎交替的五裂叶 + 卷须 + 明显的节。
+ *
+ * 结构上仍由 `VineBucketRow` 在每一段自己的 `drawBehind` 里调用，[top] 从 `-2f` 开始、
+ * [bottom] 到 `size.height + 2f`；主茎与副茎的端点都回到 x 轴上，相邻段首尾相接。
+ * 叶长在藤茎两侧、但尽量收在卡片之间的中缝内（画在卡片下层，卡片内容不会被盖）。
+ *
+ * 颜色全部由调用方从主题传入：[stemColor] 走 `onSurfaceVariant`，[leafFill] / [leafStroke]
+ * 走 primary，[shade] 走 scrim，[highlight] / [accent] 走 secondary。
+ */
+fun DrawScope.drawIvyTimelineVine(
+    top: Offset,
+    bottom: Offset,
+    stemColor: Color,
+    leafFill: Color,
+    leafStroke: Color,
+    shade: Color,
+    highlight: Color,
+    accent: Color,
+    width: Float,
+    waves: Int,
+    amplitude: Float,
+) {
+    val usable = bottom.y - top.y
+    if (usable <= 1f || width <= 0f) return
+    val safeWaves = waves.coerceAtLeast(1)
+    val cx = top.x
+
+    // 主茎（宽阴影 + 主色 + 高光 + 每节卷须）
+    drawVineSpine(
+        top = top,
+        bottom = bottom,
+        color = stemColor,
+        width = width,
+        waves = safeWaves,
+        amplitude = amplitude,
+    )
+    // 第二股细茎：端点仍回到中轴，但中段与主茎反向摆动，像两股藤缠在一起。
+    val twinStem = vineSpinePath(top, bottom, safeWaves, -amplitude * 0.62f)
+    drawPath(
+        path = twinStem,
+        color = stemColor.copy(alpha = stemColor.alpha * 0.40f),
+        style = Stroke(width = width * 0.55f, cap = StrokeCap.Round),
+    )
+
+    // 藤节：波浪拐点处加圆结，让「节」比原来的细弯线更明显。
+    val stepY = usable / safeWaves
+    if (stepY > 0f) {
+        for (i in 1 until safeWaves) {
+            val y = top.y + stepY * i
+            drawCircle(
+                color = stemColor.copy(alpha = stemColor.alpha * 0.62f),
+                radius = width * 0.82f,
+                center = Offset(cx, y),
+            )
+            drawCircle(
+                color = highlight.copy(alpha = highlight.alpha * 0.30f),
+                radius = width * 0.30f,
+                center = Offset(cx - width * 0.26f, y - width * 0.26f),
+            )
+        }
+    }
+
+    // 额外卷须：放在波浪节之间，别和 drawVineSpine 自带的那几根挤在一起。
+    val tendrilCount = if (usable > 180.dp.toPx()) 2 else 1
+    for (i in 0 until tendrilCount) {
+        val t = if (tendrilCount == 1) 0.48f else if (i == 0) 0.37f else 0.64f
+        val side = if (i % 2 == 0) 1f else -1f
+        drawIvyTendril(
+            start = Offset(cx, top.y + usable * t),
+            reach = 6.6.dp.toPx(),
+            lift = 4.2.dp.toPx(),
+            dirX = side,
+            dirY = -1f,
+            color = stemColor.copy(alpha = stemColor.alpha * 0.58f),
+            strokeWidth = width * 0.60f,
+        )
+    }
+
+    // 叶：从 42dp 起摆，避开节点标签；最后一片留出 14% 余量，段尾不堆叶。
+    val leafCount = (usable / 46.dp.toPx()).toInt().coerceIn(2, 8)
+    val firstY = top.y + maxOf(usable * 0.22f, 42.dp.toPx())
+    val lastY = top.y + usable * 0.86f
+    val rBig = 6.6.dp.toPx()
+    val rMid = 6.0.dp.toPx()
+    val rSmall = 5.2.dp.toPx()
+    for (i in 0 until leafCount) {
+        val t = if (leafCount == 1) 0.5f else i / (leafCount - 1).toFloat()
+        val leafCenterY = firstY + (lastY - firstY) * t
+        val side = if (i % 2 == 0) -1f else 1f
+        // 叶的倾斜角与对应正余弦（手写常量，避免在绘制热路径里做三角函数）。
+        val tiltIndex = i % 4
+        val tilt = when (tiltIndex) {
+            0 -> 30f
+            1 -> 44f
+            2 -> 24f
+            else -> 50f
+        }
+        val sinTilt = when (tiltIndex) {
+            0 -> 0.500f
+            1 -> 0.695f
+            2 -> 0.407f
+            else -> 0.766f
+        }
+        val cosTilt = when (tiltIndex) {
+            0 -> 0.866f
+            1 -> 0.719f
+            2 -> 0.914f
+            else -> 0.643f
+        }
+        val radius = when (i % 3) {
+            0 -> rBig
+            1 -> rMid
+            else -> rSmall
+        }
+        // 让叶柄末端正好落在中轴上（叶心横向偏移 = 叶柄末端旋转后的反推）。
+        val leafCenter = Offset(cx + side * radius * 1.04f * sinTilt, leafCenterY)
+        val attachY = leafCenterY + radius * 1.04f * cosTilt
+        drawCircle(
+            color = stemColor.copy(alpha = stemColor.alpha * 0.60f),
+            radius = width * 0.58f,
+            center = Offset(cx, attachY),
+        )
+        drawBostonIvyLeaf(
+            center = leafCenter,
+            radius = radius,
+            rotationDeg = side * tilt,
+            fill = leafFill,
+            stroke = leafStroke,
+            strokeWidth = width * 0.56f,
+            shade = shade,
+            highlight = highlight,
+        )
+    }
+
+    // 克制的暖色小光点：只在叶与茎的空隙里点三下，不写死深色判断。
+    if (accent.alpha > 0f) {
+        val glintRadius = 1.0.dp.toPx()
+        val haloRadius = 2.4.dp.toPx()
+        val fractions = listOf(0.30f, 0.54f, 0.74f)
+        fractions.forEachIndexed { index, fraction ->
+            val xOffset = if (index % 2 == 0) -2.8.dp.toPx() else 2.8.dp.toPx()
+            val point = Offset(cx + xOffset, top.y + usable * fraction)
+            drawCircle(
+                color = accent.copy(alpha = accent.alpha * 0.12f),
+                radius = haloRadius,
+                center = point,
+            )
+            drawCircle(
+                color = accent.copy(alpha = accent.alpha * 0.55f),
+                radius = glintRadius,
+                center = point,
+            )
+        }
+    }
 }

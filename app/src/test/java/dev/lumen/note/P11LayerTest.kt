@@ -13,9 +13,11 @@ import dev.lumen.note.core.design.DELETE_ZONE_KEY
 import dev.lumen.note.core.design.Ease
 import dev.lumen.note.core.design.ItemDragController
 import dev.lumen.note.core.design.Motion
+import dev.lumen.note.core.design.RabitMood
 import dev.lumen.note.core.design.DropTarget
 import dev.lumen.note.core.design.grainHash
 import dev.lumen.note.core.design.isBackSwipe
+import dev.lumen.note.core.design.isCloseSwipe
 import dev.lumen.note.core.design.isInDeleteZone
 import dev.lumen.note.core.model.BufferEntry
 import dev.lumen.note.core.model.BufferKind
@@ -292,6 +294,11 @@ class P11LayerTest {
         assertFalse(isBackSwipe(63.9f, thresholdPx = 64f))
         assertFalse("向右拖条目不是返回", isBackSwipe(-64f, thresholdPx = 64f))
         assertFalse(isBackSwipe(0f, thresholdPx = 64f))
+        // P12：右→左只用于关闭玻璃门菜单，不能误触返回、反之亦然。
+        assertTrue("右→左过阈值 = 关菜单", isCloseSwipe(-64f, thresholdPx = 64f))
+        assertFalse(isCloseSwipe(-63.9f, thresholdPx = 64f))
+        assertFalse("左→右不能关菜单", isCloseSwipe(64f, thresholdPx = 64f))
+        assertFalse(isCloseSwipe(0f, thresholdPx = 64f))
     }
 
     // ---------------------------------------------- ⑦ 动画与时钟
@@ -317,18 +324,76 @@ class P11LayerTest {
     }
 
     @Test
-    fun `兔子抛物线在场内缩小淡出，结束后隐藏`() {
-        val start = Motion.rabitPoseAt(-1L, 0f, 0f, 100f, 0f, 40f)
-        assertFalse(start.visibel)
-        val first = Motion.rabitPoseAt(0L, 0f, 0f, 100f, 0f, 40f)
-        assertTrue(first.visibel)
-        assertEquals(1f, first.scale, 0.001f)
-        val mid = Motion.rabitLeap(0.5f, 0f, 0f, 100f, 0f, 40f)
-        assertTrue("中途应在抛物线上方：${mid.y}", mid.y < 0f)
-        val late = Motion.rabitLeap(0.9f, 0f, 0f, 100f, 0f, 40f)
-        assertTrue("末段要缩进树桩：${late.scale}", late.scale < 1f)
-        assertTrue("末段也要淡出：${late.alpha}", late.alpha < 1f)
-        assertFalse(Motion.rabitPoseAt(Motion.RABIT_LEAP_MS, 0f, 0f, 100f, 0f, 40f).visibel)
+    fun `兔子动画分奔跑、卡住蹬腿、彻底进入三阶段且时长曲线正确`() {
+        assertEquals("总时长 = 奔跑 + 卡住 + 进入", 1_640L, Motion.RABIT_TOTAL_MS)
+        assertEquals(Motion.RABIT_TOTAL_MS, Motion.RABIT_LEAP_MS)
+
+        // 阶段边界
+        assertEquals(RabitMood.ABSENT, Motion.rabitPhaseAt(-1L))
+        assertEquals(RabitMood.RUN, Motion.rabitPhaseAt(0L))
+        assertEquals(RabitMood.RUN, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS - 1L))
+        assertEquals(RabitMood.STUCK, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS))
+        assertEquals(RabitMood.STUCK, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS - 1L))
+        assertEquals(RabitMood.ENTER, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS))
+        assertEquals(RabitMood.ABSENT, Motion.rabitPhaseAt(Motion.RABIT_TOTAL_MS))
+        assertFalse(Motion.rabitAnimationDone(Motion.RABIT_TOTAL_MS - 1L))
+        assertTrue(Motion.rabitAnimationDone(Motion.RABIT_TOTAL_MS))
+
+        // 速度曲线：初速为 0、末速收住、中段比线性快（不是线性平移）
+        assertEquals(0f, Motion.rabitRunEase(0f), 0.0001f)
+        assertEquals(1f, Motion.rabitRunEase(1f), 0.0001f)
+        assertTrue("奔跑中后段应冲过线性：${Motion.rabitRunEase(0.55f)}", Motion.rabitRunEase(0.55f) > 0.55f)
+        assertTrue(
+            "匀速段位移应快于线性：${Motion.rabitRunEase(0.40f) - Motion.rabitRunEase(0.35f)}",
+            Motion.rabitRunEase(0.40f) - Motion.rabitRunEase(0.35f) > 0.05f,
+        )
+        var prev = 0f
+        for (i in 1..20) {
+            val at = Motion.rabitRunEase(i / 20f)
+            assertTrue("奔跑位移单调：$i -> $at", at >= prev - 0.0001f)
+            prev = at
+        }
+
+        // RUN：腿交替摆动（有正有负）、身体随朝向倾斜、位置前进
+        var legMin = 0f
+        var legMax = 0f
+        for (ms in 0L until Motion.RABIT_RUN_MS step 20L) {
+            val pose = Motion.rabitPoseAt(ms, 0f, 0f, 100f, 0f, 40f)
+            assertEquals(RabitMood.RUN, pose.mood)
+            assertTrue("奔跑中可见", pose.visibel)
+            assertTrue("朝向向右", pose.facing > 0f)
+            if (pose.legSwing < legMin) legMin = pose.legSwing
+            if (pose.legSwing > legMax) legMax = pose.legSwing
+        }
+        assertTrue("奔跑应真的摆腿：min=$legMin max=$legMax", legMin < -0.5f && legMax > 0.5f)
+        val runPose = Motion.rabitPoseAt(Motion.RABIT_RUN_MS / 2L, 0f, 0f, 100f, 0f, 40f)
+        assertTrue("奔跑中段已前进", runPose.x > 0f && runPose.x < 100f)
+        assertTrue("奔跑有前倾角", runPose.tiltDeg > 0f)
+
+        // STUCK：头下尾上翻进桩口（约 ±180°），后腿交替蹬（kick 有正有负）
+        var kickMin = 0f
+        var kickMax = 0f
+        for (ms in (Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_DIVE_MS + 30L) until
+            (Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS) step 20L) {
+            val pose = Motion.rabitPoseAt(ms, 0f, 0f, 100f, 0f, 40f)
+            assertEquals(RabitMood.STUCK, pose.mood)
+            if (pose.kick < kickMin) kickMin = pose.kick
+            if (pose.kick > kickMax) kickMax = pose.kick
+            assertTrue("卡住阶段倾斜应约 180°：${pose.tiltDeg}", pose.tiltDeg >= 170f)
+        }
+        assertTrue("卡住阶段应交替蹬腿：min=$kickMin max=$kickMax", kickMin < -0.4f && kickMax > 0.4f)
+
+        // ENTER：下沉/缩小/淡出，结束时不可见
+        val enterEarly = Motion.rabitPoseAt(
+            Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS + 40L, 0f, 0f, 100f, 0f, 40f
+        )
+        val enterLate = Motion.rabitPoseAt(Motion.RABIT_TOTAL_MS - 40L, 0f, 0f, 100f, 0f, 40f)
+        assertEquals(RabitMood.ENTER, enterEarly.mood)
+        assertTrue("进入阶段应缩小：${enterEarly.scale} -> ${enterLate.scale}", enterLate.scale < enterEarly.scale)
+        assertTrue("进入后段应淡出：${enterEarly.alpha} -> ${enterLate.alpha}", enterLate.alpha < enterEarly.alpha)
+        assertTrue("进入阶段 y 应下沉", enterLate.y >= enterEarly.y)
+        assertFalse("结束帧隐藏", Motion.rabitPoseAt(Motion.RABIT_TOTAL_MS, 0f, 0f, 100f, 0f, 40f).visibel)
+        assertEquals("结束后的阶段仍是 ABSENT", RabitMood.ABSENT, Motion.rabitPhaseAt(Motion.RABIT_TOTAL_MS + 50L))
     }
 
     @Test

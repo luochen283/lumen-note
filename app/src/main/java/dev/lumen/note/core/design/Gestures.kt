@@ -10,22 +10,26 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 /**
- * 1.1.0：全应用统一的「左 → 右滑动 = 返回」手势（[[D-005]] §16.3）。
+ * 1.1.0：全应用统一的水平滑动方向（[[D-005]] §16.3）。
  *
  * 为什么重写而不是用 `ModalNavigationDrawer` 自带手势：
  * 用户真机反馈「长按拖条目到右边缘时二级菜单会展开」——那是 drawer 默认的横向手势，
  * 它跟「拖出屏幕删除」和「返回」抢同一条轨迹。现在 drawer 的 `gesturesEnabled = false`，
- * 手势统一由本文件的 [swipeRightTo] 承担：
+ * 手势统一由本文件承担：
  * - 非主页面：左→右滑过阈值 = `onBack()`；
- * - 主页面：左→右滑 = 打开现有**左侧**玻璃门菜单（用户原话纠正：「不是挪到右边」）。
+ * - 主页面：左→右滑 = 打开现有**左侧**玻璃门菜单（用户原话纠正：「不是挪到右边」）；
+ * - 主页面玻璃门菜单已打开：右→左滑 = 关闭菜单、回主页面。
  *
  * 只识别水平方向，垂直滚动列表不会触发；起点在每屏的**内容区**，不抢顶部返回按钮。
- * 阈值与方向做成纯函数 [isBackSwipe]，测试能直接钉住「向左滑不会触发」，
- * 避免重演 P9 右→左滑选与返回冲突的错位。
+ * 阈值与方向做成纯函数 [isBackSwipe] / [isCloseSwipe]，测试能直接钉住两个方向，
+ * 避免重演 P9 右→左滑选与返回冲突的错位，也避免 1.1.0 抽屉打开后右→左关不掉。
  */
 enum class SwipeGesture {
-    /** 左 → 右（手指向右移，dx 为正）。 */
+    /** 左 → 右（手指向右移，dx 为正）：二级页返回 / 主页面打开玻璃门菜单。 */
     BACK,
+
+    /** 右 → 左（手指向左移，dx 为负）：关闭已打开的玻璃门菜单。 */
+    CLOSE,
 }
 
 /**
@@ -39,6 +43,14 @@ const val BACK_SWIPE_THRESHOLD_DP: Float = 64f
 
 /** 纯函数：累计水平位移（像素）是否构成一次「左→右」滑动。 */
 fun isBackSwipe(totalDx: Float, thresholdPx: Float): Boolean = totalDx >= thresholdPx
+
+/**
+ * 纯函数：累计水平位移（像素）是否构成一次「右→左」滑动（关闭玻璃门菜单）。
+ *
+ * 与 [isBackSwipe] 共用同一阈值但方向相反；dx 为负，所以用 `<= -thresholdPx`。
+ * 左→右的手势（正 dx）永远不能触发关闭，反之亦然，避免两个方向互相误伤。
+ */
+fun isCloseSwipe(totalDx: Float, thresholdPx: Float): Boolean = totalDx <= -thresholdPx
 
 /**
  * 左→右滑动回调。在拖动期间消费事件，避免同一条轨迹被下层的点击/横向滚动当成别的手势。
@@ -56,6 +68,29 @@ fun Modifier.swipeRightTo(onSwipe: () -> Unit): Modifier = composed {
                 change.consume()
             },
             onDragEnd = { if (isBackSwipe(total, thresholdPx)) latest() },
+        )
+    }
+}
+
+/**
+ * 右→左滑动回调（手指向左移，dx 为负）：只在玻璃门菜单打开态挂在菜单/遮罩上，用来关菜单。
+ *
+ * 与 [swipeRightTo] 同一套手势检测与 dp 阈值，只把方向判定换成 [isCloseSwipe]。
+ * 拖动期间同样消费水平事件，避免同一条轨迹漏到底下的主页面内容区再触发「左→右打开菜单」；
+ * 纵向滚动不消费，所以门牌列表照常上下滚。
+ */
+fun Modifier.swipeLeftTo(onSwipe: () -> Unit): Modifier = composed {
+    val latest by rememberUpdatedState(onSwipe)
+    val thresholdPx = with(LocalDensity.current) { BACK_SWIPE_THRESHOLD_DP.dp.toPx() }
+    pointerInput(thresholdPx) {
+        var total = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { total = 0f },
+            onHorizontalDrag = { change, amount ->
+                total += amount
+                change.consume()
+            },
+            onDragEnd = { if (isCloseSwipe(total, thresholdPx)) latest() },
         )
     }
 }
