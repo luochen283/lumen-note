@@ -6,8 +6,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +36,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.lumen.note.ShiguangApp
+import dev.lumen.note.core.data.SnapshotFormat
 import dev.lumen.note.core.data.SnapshotStore
+import dev.lumen.note.core.design.ShiguangMarkdown
+import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.ItemRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,7 +57,10 @@ import kotlinx.coroutines.launch
  * 「看正文」和「看原文」两个动作互相打断；单独一页还能直接返回，不丢滚动位置。
  */
 data class SnapshotUiState(
+    /** 旧格式（1.0.0 的 `.html`）走锁定 WebView。 */
     val html: String? = null,
+    /** 1.1.0 新格式（`.md`，Jina 或本地 HTML 转出的 Markdown）走 `ShiguangMarkdown`。 */
+    val markdown: String? = null,
     val loading: Boolean = true,
     /** 快照读不出来时给用户的一句话（文件被清理 / 校验失败）。 */
     val error: String? = null,
@@ -89,9 +98,18 @@ class SnapshotViewModel(
             _uiState.value = SnapshotUiState(loading = false, error = "这条还没有快照")
             return
         }
-        val result = snapshotStore.read(itemId, item.snapshotSha256)
+        // 1.1.0：格式由 items.snapshotFile 决定（.md → Markdown / .html → 旧 WebView），
+        // 不在 DB 里加格式列——快照文件名本来就是格式的权威来源。
+        val format = SnapshotStore.formatOf(item.snapshotFile) ?: SnapshotFormat.HTML
+        val result = snapshotStore.read(itemId, item.snapshotSha256, item.snapshotFile)
         _uiState.value = result.fold(
-            onSuccess = { SnapshotUiState(html = it, loading = false) },
+            onSuccess = {
+                if (format == SnapshotFormat.MARKDOWN) {
+                    SnapshotUiState(markdown = it, loading = false)
+                } else {
+                    SnapshotUiState(html = it, loading = false)
+                }
+            },
             onFailure = { t ->
                 val missing = t is java.io.FileNotFoundException
                 SnapshotUiState(
@@ -131,41 +149,54 @@ fun SnapshotScreen(
     // 一行写错、五行报错，这是 Kotlin 里最常见的一种「错误位置骗人」。
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "快照",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("返回", style = MaterialTheme.typography.bodyMedium)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            val html = state.html
-            when {
-                html != null -> SnapshotWebView(html)
-                state.loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                else -> Text(
-                    text = state.error ?: "读不出快照",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+    // 1.1.0：左→右滑 = 返回。
+    Box(modifier = Modifier.fillMaxSize().swipeRightTo(onBack)) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (state.markdown != null) "快照 · Markdown" else "快照",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        TextButton(onClick = onBack) {
+                            Text("返回", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
                 )
+            },
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                val html = state.html
+                val markdown = state.markdown
+                when {
+                    // 1.1.0 新快照：Markdown 渲染（与便签/正文同一套主题字阶，可滚动）。
+                    markdown != null -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                    ) {
+                        ShiguangMarkdown(markdown = markdown)
+                    }
+                    html != null -> SnapshotWebView(html)
+                    state.loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    else -> Text(
+                        text = state.error ?: "读不出快照",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    )
+                }
             }
         }
     }

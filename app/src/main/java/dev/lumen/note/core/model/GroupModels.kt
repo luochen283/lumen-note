@@ -25,7 +25,58 @@ import kotlinx.coroutines.flow.Flow
 data class ItemGroup(
     val id: String,
     val createdAt: Long,
+    /** 1.1.0：用户第一个选定的那篇（藤蔓覆盖更重的锚点）。可能暂无（旧数据/锚点被硬删）。 */
+    val anchorItemId: String? = null,
 )
+
+/**
+ * 1.1.0：时光流画藤蔓所需的组信息（[ItemGroupRepository.observeGroupMap] 的 value）。
+ *
+ * [memberCount] 是组内人数（含自己）：人数越多，元素框被藤蔓覆盖得越重；
+ * [anchorItemId] 是用户第一个选定的那篇，它的藤蔓又比同组其他成员多一档。
+ */
+data class GroupVineInfo(
+    val groupId: String,
+    val memberCount: Int,
+    val anchorItemId: String? = null,
+) {
+    fun isAnchor(itemId: String): Boolean = itemId == anchorItemId
+
+    /**
+     * 藤蔓覆盖档（纯函数，能单测）：0 = 不画；1 = 轻（角上一小段）；2 = 中；3 = 重（绕框）。
+     *
+     * 规则：`members - 2` 为基数（2 人 → 1 档），锚点多一档，封顶 3。
+     * 两条用户原话：**「组内关联越多，元素框被藤蔓覆盖得越多」**、
+     * **「用户选定了 a，后来再次选定了 b 或 c 或 d，那么 a 就长出来的比较多」**。
+     */
+    fun vineLevel(itemId: String): Int {
+        val base = when {
+            memberCount <= 1 -> 0
+            memberCount == 2 -> 1
+            memberCount == 3 -> 2
+            else -> 3
+        }
+        if (base == 0) return 0
+        return if (isAnchor(itemId)) minOf(3, base + 1) else base
+    }
+}
+
+/**
+ * 1.1.0：列表里「相邻同组」的连接判定（纯函数，能单测）。
+ *
+ * 给一串按显示顺序排列的条目 id 与「id → 组 id」，返回「这一条要向下一条伸连接」的 id 集合。
+ * 只有**紧邻**且同组才连：中间隔着别的组的文档时硬拉一根藤穿过去会像在说谎。
+ */
+fun connectedToNextIds(order: List<String>, groupOf: Map<String, String>): Set<String> {
+    val out = LinkedHashSet<String>()
+    for (i in 0 until order.size - 1) {
+        val a = order[i]
+        val b = order[i + 1]
+        val ga = groupOf[a]
+        if (ga != null && ga == groupOf[b]) out.add(a)
+    }
+    return out
+}
 
 /**
  * [ItemGroupRepository.join] 的结果，用来给界面说人话。
@@ -63,6 +114,12 @@ interface ItemGroupRepository {
 
     /** 这一条所在的组；不在组里返回 null。 */
     fun observeGroupOf(itemId: String): Flow<ItemGroup?>
+
+    /**
+     * 1.1.0：每条属于组（>1 人）的文档 → 组信息（组 id / 人数 / 锚点）。
+     * 没有组的条目不在 map 里。时光流据此画藤蔓覆盖与相邻连接。
+     */
+    fun observeGroupMap(): Flow<Map<String, GroupVineInfo>>
 
     /**
      * 把 [ids] 并进同一个组：

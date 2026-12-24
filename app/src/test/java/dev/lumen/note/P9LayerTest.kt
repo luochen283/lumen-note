@@ -9,7 +9,7 @@ import dev.lumen.note.core.rss.RssParser
 import dev.lumen.note.core.schedule.FetchScheduler
 import dev.lumen.note.feature.timeline.TimelineFilter
 import dev.lumen.note.feature.timeline.captureTargetFor
-import dev.lumen.note.feature.timeline.isSelectSwipe
+import dev.lumen.note.core.design.isBackSwipe
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,12 +93,12 @@ class P9LayerTest {
     }
 
     @Test
-    fun `右向左滑动阈值：-64px 触发，-63 不触发，右滑不触发`() {
-        assertTrue(isSelectSwipe(-64f))
-        assertTrue(isSelectSwipe(-120f))
-        assertFalse(isSelectSwipe(-63.9f))
-        assertFalse(isSelectSwipe(0f))
-        assertFalse(isSelectSwipe(80f))
+    fun `左向右返回阈值：64px 触发，63 不触发，反方向不触发`() {
+        assertTrue(isBackSwipe(64f, thresholdPx = 64f))
+        assertTrue(isBackSwipe(120f, thresholdPx = 64f))
+        assertFalse(isBackSwipe(63.9f, thresholdPx = 64f))
+        assertFalse(isBackSwipe(0f, thresholdPx = 64f))
+        assertFalse(isBackSwipe(-80f, thresholdPx = 64f))
     }
 
     // ---------------------------------------------- ③ 关联排序

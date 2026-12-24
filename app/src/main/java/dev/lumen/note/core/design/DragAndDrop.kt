@@ -42,6 +42,24 @@ import androidx.compose.ui.layout.positionInWindow
 /** 拖拽载荷。[label] 只用于幽灵卡片上的字，不参与判定。 */
 data class DraggedItem(val itemId: String, val label: String)
 
+/** 1.1.0：删除区（窗口边缘内缩 [deleteEdgePx] 或窗口外）的虚拟落点 key，不会与盒子 id 相撞。 */
+const val DELETE_ZONE_KEY = "\u0000delete-zone"
+
+/**
+ * 纯函数：拖拽点是否在「垃圾桶」区（任意超出屏幕边框的部分 + 贴边的一圈）。
+ *
+ * 用户原话：「垃圾桶位置不固定 = 任意超过屏幕边框的部分」。窗口外的点在某些系统上
+ * 收不到事件，所以把窗口边缘内缩 [edgePx] 也算进去；盒子落点优先于删除区（见 [ItemDragController.hitTest]）。
+ */
+fun isInDeleteZone(point: Offset, window: Rect, edgePx: Float): Boolean {
+    if (!window.contains(point)) return true
+    val edge = if (edgePx < 0f) 0f else edgePx
+    return point.x <= window.left + edge ||
+        point.x >= window.right - edge ||
+        point.y <= window.top + edge ||
+        point.y >= window.bottom - edge
+}
+
 /**
  * 一个落点（盒子芯片）。
  *
@@ -75,6 +93,23 @@ class ItemDragController {
 
     private val targets = mutableStateMapOf<String, DropTarget>()
 
+    /** 1.1.0：整个窗口的边界（窗口坐标），用于判「拖出屏幕 / 贴边 = 删除区」。 */
+    private var windowBounds: Rect? = null
+
+    /** 删除区响应边宽（像素）；由界面按 [Motion.DELETE_EDGE_DP] 转成像素后设置。 */
+    var deleteEdgePx: Float = 16f
+
+    /** 1.1.0：松在删除区时执行（软删进回收站）。 */
+    private var onDelete: ((DraggedItem) -> Unit)? = null
+
+    fun setWindowBounds(bounds: Rect) {
+        windowBounds = bounds
+    }
+
+    fun setDeleteHandler(handler: (DraggedItem) -> Unit) {
+        onDelete = handler
+    }
+
     fun start(itemId: String, label: String, windowPosition: Offset) {
         dragging = DraggedItem(itemId, label)
         position = windowPosition
@@ -90,14 +125,19 @@ class ItemDragController {
     /**
      * 松手。
      *
-     * 只有「按在某个落点上」才算归类成功；松在空白处一律视为取消——
-     * 拖到一半又反悔的用户不该被静默归类进某个盒子。
+     * 只有「按在某个落点上」才算归类/删除成功；松在空白处一律视为取消——
+     * 拖到一半又反悔的用户不该被静默归类进某个盒子或删掉。
+     * 盒子优先于删除区：芯片/落点先命中就先算盒子。
      */
     fun end(): String? {
         val dragged = dragging ?: return null
         val key = hoveredKey
         reset()
         if (key == null) return null
+        if (key == DELETE_ZONE_KEY) {
+            onDelete?.invoke(dragged)
+            return key
+        }
         targets[key]?.onDrop?.invoke(dragged.itemId)
         return key
     }
@@ -113,8 +153,18 @@ class ItemDragController {
         if (hoveredKey == key) hoveredKey = null
     }
 
-    /** 用当前已注册的落点做命中测试。 */
-    fun hitTest(point: Offset): String? = hitTest(point, targets.values)
+    /**
+     * 用当前已注册的落点做命中测试；都不中再看是否在窗口边缘删除区。
+     *
+     * 优先级：盒子落点 > 删除区 > 空白（取消）。先删后组会撞出「想拖进盒子却删了」，
+     * 所以先算盒子。
+     */
+    fun hitTest(point: Offset): String? {
+        val target = hitTest(point, targets.values)
+        if (target != null) return target
+        val window = windowBounds ?: return null
+        return if (isInDeleteZone(point, window, deleteEdgePx)) DELETE_ZONE_KEY else null
+    }
 
     private fun reset() {
         dragging = null

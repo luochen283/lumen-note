@@ -7,12 +7,17 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.lumen.note.ShiguangApp
+import dev.lumen.note.core.auth.CaptureCaller
 import dev.lumen.note.core.capture.CaptureService
 import dev.lumen.note.core.design.BoxChipUi
 import dev.lumen.note.core.design.TimeFormat
+import dev.lumen.note.core.model.BufferEntry
+import dev.lumen.note.core.model.BufferRepository
 import dev.lumen.note.core.model.CaptureTarget
 import dev.lumen.note.core.model.CategoryRepository
+import dev.lumen.note.core.model.GroupVineInfo
 import dev.lumen.note.core.model.Item
+import dev.lumen.note.core.model.ItemCounts
 import dev.lumen.note.core.model.ItemGroupRepository
 import dev.lumen.note.core.model.ItemRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -71,6 +77,10 @@ data class TimelineUiState(
     val loading: Boolean = true,
     /** P9：每个条目被关联的篇数（藤蔓徽标）。没有关联的条目不在 map 里。 */
     val linkCounts: Map<String, Int> = emptyMap(),
+    /** 1.1.0：组信息（人数/锚点）→ 每条条目的藤蔓覆盖重与本地相邻连接。 */
+    val groupVines: Map<String, GroupVineInfo> = emptyMap(),
+    /** 1.1.0：剪贴板缓冲区里等用户拍板的条目（新→旧）。 */
+    val bufferEntries: List<BufferEntry> = emptyList(),
     /** 一次性提示（已存下 / 这条存过了 / 已移入某盒子）。消费后由 [TimelineViewModel.consumeMessage] 清空。 */
     val message: String? = null,
 )
@@ -96,6 +106,8 @@ class TimelineViewModel(
      * 一条文档最多属于一个组，结构上不可能有环（[[D-006]] K53）。
      */
     private val groups: ItemGroupRepository,
+    /** 1.1.0：剪贴板缓冲区（用户点「存下」才走 CaptureService）。 */
+    private val buffer: BufferRepository,
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -140,13 +152,34 @@ class TimelineViewModel(
             source.map { list -> Feed(current, q, list) }
         }
 
+    /**
+     * 消息 / 计数 / 关联计数 / 组藤蔓 / 缓冲区打包成一路 Flow。
+     *
+     * 为什么不把七个 Flow 全丢给一个 `combine`：具名重载只到 5 个参数，
+     * 多出来要走 `Array<Any?>` 版，每个元素都得强转——漏一次转就要运行期崩。
+     * 两层（内 5 + 外 3）每个 lambda 都是强类型，且中间帧总是一起发。
+     */
+    private data class Aux(
+        val message: String?,
+        val counts: ItemCounts,
+        val linkCounts: Map<String, Int>,
+        val vines: Map<String, GroupVineInfo>,
+        val buffer: List<BufferEntry>,
+    )
+
+    private val aux: Flow<Aux> = combine(
+        message,
+        items.observeCounts(),
+        groups.observeCounts(),
+        groups.observeGroupMap(),
+        buffer.observePending(),
+    ) { msg, counts, links, vines, pending -> Aux(msg, counts, links, vines, pending) }
+
     val uiState: StateFlow<TimelineUiState> = combine(
         feed,
         categories.observeAll(),
-        items.observeCounts(),
-        message,
-        groups.observeCounts(),
-    ) { feedValue, cats, counts, msg, links ->
+        aux,
+    ) { feedValue, cats, extra ->
         TimelineUiState(
             groups = TimeFormat.groupByDay(feedValue.items, now()),
             boxes = cats.map { cat ->
@@ -154,17 +187,19 @@ class TimelineViewModel(
                     id = cat.id,
                     name = cat.name,
                     colorKey = cat.colorKey,
-                    count = counts.byCategory[cat.id] ?: 0,
+                    count = extra.counts.byCategory[cat.id] ?: 0,
                 )
             },
             filter = feedValue.filter,
             query = feedValue.query,
             total = feedValue.items.size,
-            uncategorizedCount = counts.uncategorized,
-            trashCount = counts.trash,
+            uncategorizedCount = extra.counts.uncategorized,
+            trashCount = extra.counts.trash,
             loading = false,
-            message = msg,
-            linkCounts = links,
+            message = extra.message,
+            linkCounts = extra.linkCounts,
+            groupVines = extra.vines,
+            bufferEntries = extra.buffer,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -266,6 +301,111 @@ class TimelineViewModel(
         }
     }
 
+    /**
+     * 1.1.0：拖出屏幕删除 = 软删进回收站（用户拍板「就是进回收站」）。
+     *
+     * 不硬删：拖出边缘是容易误触的手势（帖子里的「被动删除」），进回收站可找回；
+     * 清空回收站仍走设置页的显式入口。
+     */
+    fun softDeleteToRecycle(itemId: String) {
+        viewModelScope.launch {
+            val result = items.softDelete(itemId, now())
+            message.value = if (result.isSuccess) {
+                "已移进回收站，可在设置里找回"
+            } else {
+                result.exceptionOrNull()?.message ?: "移入回收站失败"
+            }
+        }
+    }
+
+    // ------------------------------------------------ 1.1.0：剪贴板缓冲区
+
+    /**
+     * 把缓冲区里的一条显式存成正式条目（[CaptureCaller.BUFFER]），成功/已存在都标记 PROMOTED。
+     * 落点用当前筛选决定，与即时捕获同一个 [captureTargetFor] 口径。
+     */
+    fun promoteBuffer(id: String) {
+        viewModelScope.launch {
+            val entry = buffer.find(id) ?: return@launch
+            val result = capture.submitText(
+                raw = entry.text,
+                sourceApp = entry.sourceApp,
+                caller = CaptureCaller.BUFFER,
+                destination = captureTargetFor(filter.value),
+            )
+            when (result) {
+                is CaptureService.Result.Saved, is CaptureService.Result.Duplicate -> {
+                    val marked = buffer.markPromoted(id)
+                    message.value = when {
+                        marked.isFailure -> "已存下，但缓冲区状态没更新"
+                        result is CaptureService.Result.Duplicate -> "这条已经存过了"
+                        else -> "已从缓冲区存下"
+                    }
+                }
+                CaptureService.Result.Empty -> message.value = "这条内容是空的"
+                is CaptureService.Result.Failed -> message.value = "存下失败：${result.reason}"
+            }
+        }
+    }
+
+    /** 一次把缓冲区当前所有待处理条目逐个存下（串行，避免同时抢库；失败的不丢，留在缓冲区）。 */
+    fun promoteAllBuffer() {
+        viewModelScope.launch {
+            val pending = buffer.observePending().first()
+            if (pending.isEmpty()) return@launch
+            val destination = captureTargetFor(filter.value)
+            var done = 0
+            var failed = 0
+            var firstError: String? = null
+            for (entry in pending) {
+                when (
+                    val result = capture.submitText(
+                        raw = entry.text,
+                        sourceApp = entry.sourceApp,
+                        caller = CaptureCaller.BUFFER,
+                        destination = destination,
+                    )
+                ) {
+                    is CaptureService.Result.Saved, is CaptureService.Result.Duplicate -> {
+                        if (buffer.markPromoted(entry.id).isSuccess) {
+                            done += 1
+                        } else {
+                            failed += 1
+                            if (firstError == null) firstError = "缓冲区状态没更新"
+                        }
+                    }
+                    CaptureService.Result.Empty -> {
+                        failed += 1
+                        if (firstError == null) firstError = "内容为空"
+                    }
+                    is CaptureService.Result.Failed -> {
+                        failed += 1
+                        if (firstError == null) firstError = result.reason
+                    }
+                }
+            }
+            message.value = if (failed == 0) {
+                "缓冲区已存下 $done 条"
+            } else {
+                "存下 $done 条，$failed 条失败${firstError?.let { "：$it" } ?: ""}"
+            }
+        }
+    }
+
+    fun dismissBuffer(id: String) {
+        viewModelScope.launch {
+            val result = buffer.dismiss(id)
+            message.value = if (result.isSuccess) "已丢掉这条" else (result.exceptionOrNull()?.message ?: "丢弃失败")
+        }
+    }
+
+    fun dismissAllBuffer() {
+        viewModelScope.launch {
+            val result = buffer.dismissAll()
+            message.value = if (result.isSuccess) "缓冲区已清空" else (result.exceptionOrNull()?.message ?: "清空失败")
+        }
+    }
+
     fun consumeMessage() {
         message.value = null
     }
@@ -285,6 +425,7 @@ class TimelineViewModel(
                     categories = app.container.categoryRepository,
                     capture = app.container.captureService,
                     groups = app.container.itemGroupRepository,
+                    buffer = app.container.bufferRepository,
                 )
             }
         }

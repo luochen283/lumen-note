@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.dp
 
 /**
  * 藤蔓与银杏叶的绘制（[[D-005]] §8.7）。
@@ -203,4 +204,225 @@ fun DrawScope.drawLinkedVineStack(count: Int, color: Color, strokeWidth: Float) 
             style = Stroke(width = strokeWidth * if (i == 1) 1f else 0.7f),
         )
     }
+}
+
+// =====================================================================
+// 1.1.0：爬山虎（Boston ivy，五裂叶）——取代 P9 的银杏叶（用户第七轮 ⑦）。
+// 图 2 的时间轴、图 4 的关联藤蔓覆盖/相邻连接都走这一套叶形，不再各画一份。
+// =====================================================================
+
+/**
+ * 一片爬山虎叶的轮廓：五裂（左/右各两个侧裂 + 顶裂），基部在叶柄处收拢。
+ *
+ * [radius] 是名义半径：叶宽约 1.8r、高约 1.45r；轮廓顺时针从叶柄基画回叶柄基。
+ * 不用圆/椭圆近似——爬山虎的辨识度就在「五裂 + 裂间凹口」。
+ */
+fun bostonIvyLeafPath(center: Offset, radius: Float): Path {
+    val r = radius
+    val cx = center.x
+    val baseY = center.y + r * 0.55f
+    return Path().apply {
+        moveTo(cx, baseY)
+        // 左下裂片
+        cubicTo(cx - r * 0.30f, baseY - r * 0.15f, cx - r * 0.92f, baseY - r * 0.20f, cx - r * 0.86f, baseY - r * 0.55f)
+        // 左下 ↔ 左上之间的凹口
+        quadraticTo(cx - r * 0.58f, baseY - r * 0.62f, cx - r * 0.48f, baseY - r * 0.68f)
+        // 左上裂片
+        cubicTo(cx - r * 0.82f, baseY - r * 0.88f, cx - r * 0.72f, baseY - r * 1.22f, cx - r * 0.48f, baseY - r * 1.18f)
+        quadraticTo(cx - r * 0.28f, baseY - r * 1.02f, cx - r * 0.16f, baseY - r * 0.98f)
+        // 顶裂片
+        quadraticTo(cx - r * 0.22f, baseY - r * 1.36f, cx, baseY - r * 1.30f)
+        quadraticTo(cx + r * 0.22f, baseY - r * 1.36f, cx + r * 0.16f, baseY - r * 0.98f)
+        // 右上裂片
+        quadraticTo(cx + r * 0.28f, baseY - r * 1.02f, cx + r * 0.48f, baseY - r * 1.18f)
+        cubicTo(cx + r * 0.72f, baseY - r * 1.22f, cx + r * 0.82f, baseY - r * 0.88f, cx + r * 0.48f, baseY - r * 0.68f)
+        // 右下凹口与右下裂片
+        quadraticTo(cx + r * 0.58f, baseY - r * 0.62f, cx + r * 0.86f, baseY - r * 0.55f)
+        cubicTo(cx + r * 0.92f, baseY - r * 0.20f, cx + r * 0.30f, baseY - r * 0.15f, cx, baseY)
+        close()
+    }
+}
+
+/**
+ * 画一片爬山虎叶：[rotationDeg] 绕 [center] 旋转。
+ *
+ * 叶脉 5 条从叶柄向五个裂片尖射；叶柄是一小段往下伸的线（重叠在藤干上）。
+ * 先铺一层错位淡影、再正色、再描边——与 P9 银杏叶同样的三层画法，保证在莫兰迪底上有纸压感。
+ */
+fun DrawScope.drawBostonIvyLeaf(
+    center: Offset,
+    radius: Float,
+    rotationDeg: Float,
+    fill: Color,
+    stroke: Color,
+    strokeWidth: Float,
+) {
+    val path = bostonIvyLeafPath(center, radius)
+    val r = radius
+    val hub = Offset(center.x, center.y + r * 0.12f)
+    val base = Offset(center.x, center.y + r * 0.55f)
+    val stemEnd = Offset(center.x, center.y + r * 1.0f)
+    val tips = listOf(
+        Offset(center.x - r * 0.80f, center.y - r * 0.02f),
+        Offset(center.x - r * 0.42f, center.y - r * 0.66f),
+        Offset(center.x, center.y - r * 0.78f),
+        Offset(center.x + r * 0.42f, center.y - r * 0.66f),
+        Offset(center.x + r * 0.80f, center.y - r * 0.02f),
+    )
+    rotate(rotationDeg, pivot = center) {
+        drawPath(path, fill.copy(alpha = 0.45f), style = Stroke(width = strokeWidth * 1.8f))
+        drawPath(path, fill)
+        tips.forEach { tip ->
+            drawLine(
+                color = stroke,
+                start = hub,
+                end = tip,
+                strokeWidth = strokeWidth * 0.55f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+        }
+        drawLine(stroke, base, stemEnd, strokeWidth = strokeWidth * 0.9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawPath(path, stroke, style = Stroke(width = strokeWidth))
+    }
+}
+
+/** 爬山虎的「节」：一片正立的叶（时间轴节点用）。 */
+fun DrawScope.drawIvyNode(
+    center: Offset,
+    radius: Float,
+    fill: Color,
+    stroke: Color,
+    strokeWidth: Float,
+) = drawBostonIvyLeaf(
+    center = center,
+    radius = radius,
+    rotationDeg = 0f,
+    fill = fill,
+    stroke = stroke,
+    strokeWidth = strokeWidth,
+)
+
+/**
+ * 组内藤蔓的「覆盖档」画法（图 4）：档位由 `GroupVineInfo.vineLevel` 给，1 轻 / 2 中 / 3 重。
+ *
+ * - 1（Subtle Corner Border）：左上角一段弯藤 + 两片小叶；
+ * - 2：左上 + 右上两角，沿左边再垂一小段（四片叶）；
+ * - 3（Heavy Wrapping Border / Header Frame）：顶边一整条藤 + 左右两边各垂到一半，
+ *   叶沿顶边与两侧分布（叶子覆盖在卡片边沿，像爬山虎爬满画框）。
+ *
+ * 画在卡片上层但透明底、不接收指针；颜色由调用方给主题色，不写死。
+ * [anchor] 为真（组锚点）时在右上角加一枚金色小果点，作为「这一篇先被选定」的安静提示。
+ */
+fun DrawScope.drawGroupIvyCoverage(
+    level: Int,
+    color: Color,
+    strokeWidth: Float,
+    anchor: Boolean = false,
+) {
+    if (level <= 0) return
+    val w = size.width
+    val h = size.height
+    val leafR = 7.5.dp.toPx()
+    val fillAlpha = if (level >= 3) 0.30f else 0.22f
+    val fill = color.copy(alpha = fillAlpha)
+    val stroke = color.copy(alpha = 0.85f)
+
+    // 顶边藤（档 1 只有左上角一小段）
+    val reach = when (level) {
+        1 -> w * 0.32f
+        2 -> w * 0.48f
+        else -> w
+    }
+    val topVine = Path().apply {
+        moveTo(0f, h * 0.16f)
+        cubicTo(0f, h * 0.04f, reach * 0.32f, 0f, reach, h * 0.02f)
+    }
+    drawPath(topVine, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
+    drawPath(topVine, stroke, style = Stroke(width = strokeWidth))
+
+    // 左侧垂藤（档 2 短、档 3 到半高）
+    if (level >= 2) {
+        val len = if (level == 2) h * 0.34f else h * 0.62f
+        val sideVine = Path().apply {
+            moveTo(0f, h * 0.14f)
+            cubicTo(strokeWidth * 3f, len * 0.35f, strokeWidth * 1.2f, len * 0.72f, strokeWidth * 2.6f, len)
+        }
+        drawPath(sideVine, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
+        drawPath(sideVine, stroke, style = Stroke(width = strokeWidth))
+    }
+
+    // 档 3：右侧也垂一半 + 整个顶边成框
+    if (level >= 3) {
+        val rightVine = Path().apply {
+            moveTo(w, h * 0.10f)
+            cubicTo(w - strokeWidth * 3f, h * 0.28f, w - strokeWidth * 1.4f, h * 0.46f, w - strokeWidth * 2.8f, h * 0.62f)
+        }
+        drawPath(rightVine, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
+        drawPath(rightVine, stroke, style = Stroke(width = strokeWidth))
+    }
+
+    // 叶子：按档位沿边摆放，每片朝向不同角度
+    val leaves = mutableListOf<Pair<Offset, Float>>()
+    leaves.add(Offset(w * 0.13f, h * 0.11f) to 28f)
+    if (level == 1) {
+        leaves.add(Offset(w * 0.27f, h * 0.035f) to 62f)
+    } else {
+        leaves.add(Offset(w * 0.05f, h * 0.32f) to -30f)
+        leaves.add(Offset(w * 0.26f, h * 0.04f) to 58f)
+        leaves.add(Offset(w * 0.40f, h * 0.05f) to 96f)
+    }
+    if (level >= 3) {
+        leaves.add(Offset(w * 0.58f, h * 0.04f) to 82f)
+        leaves.add(Offset(w * 0.76f, h * 0.035f) to 108f)
+        leaves.add(Offset(w * 0.92f, h * 0.10f) to 136f)
+        leaves.add(Offset(w * 0.95f, h * 0.36f) to 168f)
+        leaves.add(Offset(w * 0.04f, h * 0.52f) to -52f)
+    }
+    leaves.forEach { (at, deg) ->
+        drawBostonIvyLeaf(
+            center = at,
+            radius = leafR,
+            rotationDeg = deg,
+            fill = fill,
+            stroke = stroke,
+            strokeWidth = strokeWidth * 0.8f,
+        )
+    }
+
+    if (anchor) {
+        drawCircle(
+            color = Color(0xFFC9A86A).copy(alpha = 0.9f),
+            radius = 2.2.dp.toPx(),
+            center = Offset(w - 12.dp.toPx(), 12.dp.toPx()),
+        )
+    }
+}
+
+/**
+ * 相邻同组卡片的「中间露出一点藤蔓」。
+ *
+ * [downward] 为真 = 从卡片底边向下伸（连向下一张）；为假 = 从卡片顶边向上伸（接上一张）。
+ * 每段是一小截弯茎 + 一片小叶，画在卡片上/下边沿；两张卡片的段隔着 8dp 间距相望，
+ * 视觉上像同一根藤从卡片背后爬过去（图 5）。
+ */
+fun DrawScope.drawIvyPeek(downward: Boolean, color: Color, strokeWidth: Float) {
+    val cx = size.width * 0.5f
+    val h = size.height
+    val edgeY = if (downward) h else 0f
+    val innerY = if (downward) h - 16.dp.toPx() else 16.dp.toPx()
+    val stem = Path().apply {
+        moveTo(cx, innerY)
+        cubicTo(cx + strokeWidth * 4f, (innerY + edgeY) / 2f, cx - strokeWidth * 3f, (innerY + edgeY) / 2f, cx, edgeY)
+    }
+    drawPath(stem, color.copy(alpha = 0.55f), style = Stroke(width = strokeWidth * 1.5f))
+    drawPath(stem, color.copy(alpha = 0.85f), style = Stroke(width = strokeWidth))
+    val leafY = if (downward) h - 7.dp.toPx() else 7.dp.toPx()
+    drawBostonIvyLeaf(
+        center = Offset(cx + 4.dp.toPx(), leafY),
+        radius = 4.5.dp.toPx(),
+        rotationDeg = if (downward) 152f else -28f,
+        fill = color.copy(alpha = 0.24f),
+        stroke = color.copy(alpha = 0.8f),
+        strokeWidth = strokeWidth * 0.8f,
+    )
 }

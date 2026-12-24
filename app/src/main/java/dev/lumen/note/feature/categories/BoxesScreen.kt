@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumen.note.core.design.BoxChipUi
 import dev.lumen.note.core.design.BoxColorStrip
 import dev.lumen.note.core.design.boxColorOf
+import dev.lumen.note.core.design.swipeRightTo
 
 /**
  * 盒子页（[[D-005]] §8.4 屏幕 5）。
@@ -75,6 +76,7 @@ fun BoxesScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().swipeRightTo(onBack),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

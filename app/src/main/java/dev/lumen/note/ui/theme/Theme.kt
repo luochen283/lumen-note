@@ -35,6 +35,10 @@ object ShiguangColors {
     val Outline = Color(0xFFC9C3B9)
     val OutlineVariant = Color(0xFFE0DBD2)
 
+    /** 1.1.0：菜单小黑白板的板色与粉笔字色（浅/深主题共用：黑板就该是暗的、字就该是粉笔白）。 */
+    val Blackbord = Color(0xFF2F3532)
+    val Chalk = Color(0xFFEFE9DC)
+
     /** 盒子 8 色。分类新建时按序取，用完循环。 */
     val BoxPalette = listOf(
         Color(0xFF93A08F),
@@ -119,12 +123,42 @@ private val DarkColors = darkColorScheme(
 private val Serif = FontFamily.Serif
 private val Sans = FontFamily.SansSerif
 
+/**
+ * 完整字阶（1.1.0）。
+ *
+ * 1.0.0 只定义了 6 个用到的 style，其余全落在 Material3 默认值上——那些默认值既不是
+ * 我们的衬线标题，也不是我们的字号。Markdown 渲染器把 `displayLarge` 用作 h1、
+ * `displayMedium` 用作 h2、`headlineSmall` 用作 h5、`titleLarge` 用作 h6，
+ * 于是「更大号的标题」全是系统无衬线（用户截图指出的那一条）。
+ * 现在把 15 个 Material style 全部显式定义：标题一律衬线、正文与标签一律无衬线。
+ */
 private val ShiguangTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = Serif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 36.sp,
+        lineHeight = 50.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    displayMedium = TextStyle(
+        fontFamily = Serif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 32.sp,
+        lineHeight = 46.sp,
+        letterSpacing = 0.2.sp,
+    ),
     displaySmall = TextStyle(
         fontFamily = Serif,
         fontWeight = FontWeight.Normal,
         fontSize = 28.sp,
         lineHeight = 42.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = Serif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 26.sp,
+        lineHeight = 38.sp,
         letterSpacing = 0.2.sp,
     ),
     headlineMedium = TextStyle(
@@ -134,11 +168,32 @@ private val ShiguangTypography = Typography(
         lineHeight = 33.sp,
         letterSpacing = 0.2.sp,
     ),
+    headlineSmall = TextStyle(
+        fontFamily = Serif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 20.sp,
+        lineHeight = 30.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = Serif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 19.sp,
+        lineHeight = 28.sp,
+        letterSpacing = 0.2.sp,
+    ),
     titleMedium = TextStyle(
         fontFamily = Serif,
         fontWeight = FontWeight.Medium,
         fontSize = 17.sp,
         lineHeight = 26.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = Serif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.2.sp,
     ),
     bodyLarge = TextStyle(
@@ -151,6 +206,24 @@ private val ShiguangTypography = Typography(
         fontFamily = Sans,
         fontSize = 14.sp,
         lineHeight = 21.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = Sans,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = Sans,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.2.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = Sans,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         letterSpacing = 0.2.sp,
     ),
     labelSmall = TextStyle(

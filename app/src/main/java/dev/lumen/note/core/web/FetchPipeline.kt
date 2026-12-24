@@ -1,5 +1,7 @@
 package dev.lumen.note.core.web
 
+import dev.lumen.note.core.capture.Urls
+import dev.lumen.note.core.data.SnapshotFormat
 import dev.lumen.note.core.data.SnapshotLimits
 import dev.lumen.note.core.data.SnapshotStore
 import dev.lumen.note.core.model.AttemptStage
@@ -19,10 +21,15 @@ import java.nio.charset.StandardCharsets
  * 每个阶段都往 `capture_attempts` 记一行。这是本项目排查的核心：
  * 用户说「这条没存下来」，只看 `traceId` 就能定位卡在哪一阶段、HTTP 几、多少字节。
  *
+ * 1.1.0 的取页回退链：**先 Jina Reader（[jina]，可空），失败回落到本地 [fetcher]**。
+ * 本地路径抓到的 HTML 由 [HtmlToMarkdown] 转成 Markdown 快照；Jina 路径直接拿 Markdown。
+ * 两条路径写回 `items` 与落盘的收尾是同一段代码（[finishSave]），不会出现
+ * 「Jina 存了正文却没记快照」或「失败码只对本地路径生效」这种两套口径。
+ *
  * **为什么要有这一层，而不是把逻辑写进 Worker**：
  * Worker 依赖 WorkManager 的运行环境，在 JVM 单测里起不来；
- * 而这里的分支（降级抽取、用户先改过、条目被删、超配额）才是真正容易错的地方。
- * 抽出来之后，`FetchPipelineTest` 可以用 MockWebServer + 真 Room + 临时目录把八类响应全跑一遍，
+ * 而这里的分支（Jina 回退、降级抽取、用户先改过、条目被删、超配额）才是真正容易错的地方。
+ * 抽出来之后，`FetchPipelineTest` 可以用 MockWebServer + 真 Room + 临时目录把各类响应全跑一遍，
  * Worker 退化成一个只负责「取 inputData、调这一层、按结果决定重试」的壳。
  *
  * **本类不重试**：重试次数归 Worker（指数退避 30s 起、最多 3 次）。
@@ -39,6 +46,13 @@ class FetchPipeline(
      * 用户改了设置下一条抓取就生效（与 `CaptureService` 的 defaultCategoryId 同一个口径）。
      */
     private val limits: suspend () -> SnapshotLimits = { SnapshotLimits() },
+    /**
+     * 1.1.0：Jina Reader（默认路径）。null = 只走本地抓取（旧用例与不想联网的调用方）。
+     *
+     * 做成可空而不是在类里直接 new：Jina 失败必须能回落到本地，
+     * 测试里也能用假实现或 MockWebServer 精确控制「Jina 成功」「Jina 失败」「Jina 超时」。
+     */
+    private val jina: JinaFetcher? = null,
 ) {
 
     sealed interface Outcome {
@@ -88,6 +102,101 @@ class FetchPipeline(
         // 口径：**FETCH_START 只在取页没成功时出现**（带错误码与耗时）；
         // 取页成功则直接由 FETCH_HTTP 承载状态码与字节数。
 
+        val viaJina = jina
+        if (viaJina != null) {
+            val jinaOutcome = tryJina(
+                jina = viaJina,
+                itemId = itemId,
+                url = url,
+                traceId = traceId,
+                expectedUpdatedAt = expectedUpdatedAt,
+                limit = limit,
+                fetchStartedAt = fetchStartedAt,
+            )
+            if (jinaOutcome != null) return jinaOutcome
+            // null = Jina 没拿到可用正文，已记一条 DEGRADED；下面回落到本地抓取。
+        }
+
+        return runLocal(
+            itemId = itemId,
+            url = url,
+            traceId = traceId,
+            expectedUpdatedAt = expectedUpdatedAt,
+            limit = limit,
+            fetchStartedAt = fetchStartedAt,
+        )
+    }
+
+    /**
+     * Jina 路径。
+     * - 成功：走完整收尾并返回最终 [Outcome]；
+     * - 失败：记一行 `FETCH_HTTP / DEGRADED`，返回 null 让调用方回落本地。
+     */
+    private suspend fun tryJina(
+        jina: JinaFetcher,
+        itemId: String,
+        url: String,
+        traceId: String,
+        expectedUpdatedAt: Long,
+        limit: SnapshotLimits,
+        fetchStartedAt: Long,
+    ): Outcome? {
+        val fetched = jina.fetch(url)
+        if (fetched is JinaFetcher.Outcome.Failure) {
+            record(
+                itemId, traceId, AttemptStage.FETCH_HTTP, AttemptStatus.DEGRADED,
+                message = "Jina 失败（${fetched.code.name}${fetched.httpStatus?.let { " HTTP $it" } ?: ""}），回落本地",
+                httpStatus = fetched.httpStatus,
+                startedAt = fetchStartedAt,
+            )
+            return null
+        }
+        val page = fetched as JinaFetcher.Outcome.Success
+        record(
+            itemId, traceId, AttemptStage.FETCH_HTTP, AttemptStatus.OK,
+            message = "Jina · HTTP ${page.httpStatus}",
+            httpStatus = page.httpStatus,
+            bytes = page.bytes,
+            startedAt = fetchStartedAt,
+        )
+
+        val extractStartedAt = now()
+        val title = (page.title?.takeIf { it.isNotBlank() }
+            ?: Urls.siteNameOf(url)
+            ?: NO_TITLE).take(MAX_TITLE_CHARS)
+        val body = page.markdown
+        val excerpt = markdownExcerpt(body, CaptureReport.MAX_EXCERPT_CHARS)
+        record(
+            itemId, traceId, AttemptStage.EXTRACT, AttemptStatus.OK,
+            message = "Jina · 标题 ${title.length} 字 · 正文 ${body.length} 字",
+            startedAt = extractStartedAt,
+        )
+
+        return finishSave(
+            itemId = itemId,
+            traceId = traceId,
+            title = title,
+            body = body,
+            excerpt = excerpt,
+            siteName = Urls.siteNameOf(url),
+            publishedAt = null,
+            snapshotContent = body,
+            format = SnapshotFormat.MARKDOWN,
+            limit = limit,
+            expectedUpdatedAt = expectedUpdatedAt,
+            httpStatus = page.httpStatus,
+        )
+    }
+
+    /** 本地抓取：PageFetcher → RssParser/Extractor → HTML 转 Markdown 快照 → 写回。 */
+    private suspend fun runLocal(
+        itemId: String,
+        url: String,
+        traceId: String,
+        expectedUpdatedAt: Long,
+        limit: SnapshotLimits,
+        fetchStartedAt: Long,
+    ): Outcome {
         val fetched = fetcher.fetch(url)
         if (fetched is PageFetcher.Outcome.Failure) {
             record(
@@ -103,7 +212,7 @@ class FetchPipeline(
         val page = fetched as PageFetcher.Outcome.Success
         record(
             itemId, traceId, AttemptStage.FETCH_HTTP, AttemptStatus.OK,
-            message = "HTTP ${page.httpStatus}",
+            message = "HTTP ${page.httpStatus}" + if (jina != null) " · 本地" else "",
             httpStatus = page.httpStatus,
             bytes = page.bytes,
             startedAt = fetchStartedAt,
@@ -142,18 +251,48 @@ class FetchPipeline(
             startedAt = extractStartedAt,
         )
 
-        val snapshotStartedAt = now()
-        val html = SnapshotBuilder.build(
+        // 1.1.0：本地快照也存 Markdown（用户：「快照改成 markdown 即可」）。
+        // HTML 转出来为空（极端页面只剩图片/脚本）时退回纯文本正文，保证快照不为空。
+        val markdown = HtmlToMarkdown.convert(extracted.contentHtml, page.finalUrl)
+            .ifBlank { extracted.body }
+
+        return finishSave(
+            itemId = itemId,
+            traceId = traceId,
             title = extracted.title,
-            contentHtml = extracted.contentHtml,
-            baseUri = page.finalUrl,
+            body = extracted.body,
+            excerpt = extracted.excerpt,
+            siteName = extracted.siteName,
+            publishedAt = extracted.publishedAt,
+            snapshotContent = markdown,
+            format = SnapshotFormat.MARKDOWN,
+            limit = limit,
+            expectedUpdatedAt = expectedUpdatedAt,
+            httpStatus = page.httpStatus,
         )
-        val written = snapshots.write(itemId, html, limit.maxBytes)
+    }
+
+    /** 落盘快照 + 写回 DB + 配额收尾。两条抓取路径共用，避免口径分叉。 */
+    private suspend fun finishSave(
+        itemId: String,
+        traceId: String,
+        title: String,
+        body: String,
+        excerpt: String?,
+        siteName: String?,
+        publishedAt: Long?,
+        snapshotContent: String,
+        format: SnapshotFormat,
+        limit: SnapshotLimits,
+        expectedUpdatedAt: Long,
+        httpStatus: Int?,
+    ): Outcome {
+        val snapshotStartedAt = now()
+        val written = snapshots.write(itemId, snapshotContent, limit.maxBytes, format)
         if (written.isFailure) {
-            // 判「超限」必须按字节算，不能按 `html.length`：那是字符数，
-            // 一份 2 MB 字符的中文快照是 6 MB 字节，按字符比会判成「磁盘满」，
-            // 而用户看到「存储空间不够」去删照片，其实只是页面太大。
-            val bytes = html.toByteArray(StandardCharsets.UTF_8).size
+            // 判「超限」必须按字节算，不能按字符数：一份 2 MB 字符的中文快照是 6 MB 字节，
+            // 按字符比会判成「磁盘满」，而用户看到「存储空间不够」去删照片，其实只是页面太大。
+            val bytes = snapshotContent.toByteArray(StandardCharsets.UTF_8).size
             val code = if (bytes > limit.maxBytes) {
                 FetchErrorCode.TOO_LARGE
             } else {
@@ -165,7 +304,7 @@ class FetchPipeline(
                 startedAt = snapshotStartedAt,
             )
             items.markCaptureFailed(itemId, code.name, code.userMessage, now())
-            return Outcome.Failed(code, page.httpStatus)
+            return Outcome.Failed(code, httpStatus)
         }
         val ref = written.getOrThrow()
         record(
@@ -177,11 +316,11 @@ class FetchPipeline(
 
         val saveStartedAt = now()
         val report = CaptureReport(
-            title = extracted.title,
-            body = extracted.body,
-            excerpt = extracted.excerpt,
-            siteName = extracted.siteName,
-            publishedAt = extracted.publishedAt,
+            title = title,
+            body = body,
+            excerpt = excerpt,
+            siteName = siteName,
+            publishedAt = publishedAt,
             snapshotFile = ref.fileName,
             snapshotSha256 = ref.sha256,
             capturedAt = saveStartedAt,
@@ -216,6 +355,16 @@ class FetchPipeline(
         return Outcome.Saved
     }
 
+    private fun markdownExcerpt(markdown: String, limit: Int): String? {
+        val plain = markdown
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("!?\\[[^\\]]*\\]\\([^)]*\\)"), " ")
+            .replace(Regex("[#>*_`~|]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return plain.take(limit).takeIf { it.isNotEmpty() }
+    }
+
     private suspend fun record(
         itemId: String,
         traceId: String,
@@ -244,5 +393,10 @@ class FetchPipeline(
                 )
             )
         }
+    }
+
+    private companion object {
+        const val NO_TITLE = "（无标题）"
+        const val MAX_TITLE_CHARS = 300
     }
 }

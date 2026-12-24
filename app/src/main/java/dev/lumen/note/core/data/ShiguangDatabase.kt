@@ -30,8 +30,12 @@ import dev.lumen.note.core.model.Ids
         FeedEntryEntity::class,
         ItemGroupEntity::class,
         ItemGroupMemberEntity::class,
+        // P11（1.1.0）：缓冲区 / 草稿 / 组锚点
+        BufferEntryEntity::class,
+        NoteDraftEntity::class,
+        ItemGroupAnchorEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class ShiguangDatabase : RoomDatabase() {
@@ -47,6 +51,10 @@ abstract class ShiguangDatabase : RoomDatabase() {
     abstract fun feedDao(): FeedDao
 
     abstract fun itemGroupDao(): ItemGroupDao
+
+    abstract fun bufferDao(): BufferDao
+
+    abstract fun draftDao(): DraftDao
 
     companion object {
         const val NAME = "shiguang.db"
@@ -172,6 +180,60 @@ abstract class ShiguangDatabase : RoomDatabase() {
         }
 
         /**
+         * v3 → v4（1.1.0）：新增 `buffer_entries`（剪贴板缓冲区）、`note_drafts`（便签草稿）、
+         * `item_group_anchors`（关联组的「第一个选定的文档」）。
+         *
+         * 老组也要有锚点：按 joinedAt 最早的成员回填——那正是当初并组时第一个选定的那篇
+         * （P10 的 join 把整批成员写进同一毫秒的 joinedAt，所以并列时取表里先出现的）。
+         * 老数据一律不动（不删、不改列），三条新表是纯增量。
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `buffer_entries` (" +
+                        "`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `text` TEXT NOT NULL, `url` TEXT, " +
+                        "`sourceApp` TEXT, `state` TEXT NOT NULL, `sensitive` INTEGER NOT NULL, " +
+                        "`diggest` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_buffer_entries_state` ON `buffer_entries` (`state`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_buffer_entries_diggest` ON `buffer_entries` (`diggest`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `note_drafts` (" +
+                        "`draftKey` TEXT NOT NULL, `body` TEXT NOT NULL, `categoryId` TEXT, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`draftKey`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `item_group_anchors` (" +
+                        "`groupId` TEXT NOT NULL, `itemId` TEXT NOT NULL, PRIMARY KEY(`groupId`), " +
+                        "FOREIGN KEY(`groupId`) REFERENCES `item_groups`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`itemId`) REFERENCES `items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+
+                // 老组回填锚点：按 joinedAt 最早取第一个成员。
+                val firstOf = HashMap<String, String>()
+                db.query(
+                    "SELECT groupId, itemId FROM item_group_members ORDER BY joinedAt ASC"
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val g = c.getString(0)
+                        val m = c.getString(1)
+                        if (firstOf[g] == null) firstOf[g] = m
+                    }
+                }
+                for ((g, m) in firstOf) {
+                    db.execSQL(
+                        "INSERT OR REPLACE INTO item_group_anchors (groupId, itemId) VALUES (?, ?)",
+                        arrayOf<Any>(g, m),
+                    )
+                }
+            }
+        }
+
+        /**
          * 打开正式库。
          *
          * 不加 `allowMainThreadQueries`：主线程读写一旦被放行，StrictMode 也就形同虚设，
@@ -179,7 +241,7 @@ abstract class ShiguangDatabase : RoomDatabase() {
          */
         fun open(context: Context): ShiguangDatabase = Room
             .databaseBuilder(context.applicationContext, ShiguangDatabase::class.java, NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
     }
 }

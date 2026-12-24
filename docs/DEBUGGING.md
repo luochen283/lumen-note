@@ -9,7 +9,7 @@
 
 | 手段 | 落在哪 | 怎么用 | 能回答什么 |
 |---|---|---|---|
-| logcat | tag 四个：`Shiguang`（启动/补排）· `Shiguang/Capture`（提交/入队失败）· `Shiguang/Net`（Worker、重试、Worker 异常）· `Shiguang/Crash`（崩溃落盘） | `adb logcat -s Shiguang Shiguang/Capture Shiguang/Net Shiguang/Crash` | 这一次请求失败了没有、Worker 有没有跑、重试到第几次 |
+| logcat | tag 四个：`Shiguang`（启动/补排/剪贴板进缓冲区结果/划词与分享入库结果）· `Shiguang/Capture`（提交/入队失败）· `Shiguang/Net`（Worker、重试、Worker 异常）· `Shiguang/Crash`（崩溃落盘） | `adb logcat -s Shiguang Shiguang/Capture Shiguang/Net Shiguang/Crash` | 这一次请求失败了没有、Worker 有没有跑、重试到第几次、缓冲区拿到了什么结果（只记结果不记原文） |
 | `capture_attempts` 表 | 每次抓取每个阶段一行；**详情页「抓取记录」区块**（P5 补）直接读它 | 详情页往下滑：标题下是「追踪 id：xxxxxxxx」，下面是阶段行（新的在前） | 卡在哪个阶段、HTTP 几、多少字节、耗时、降级写还是失败 |
 | 崩溃文件 | `filesDir/crash/crash-<yyyyMMdd-HHmmss>-<Exception>.txt` | 设置 → 诊断（显示最近一次的前 2000 字）；或 adb 拉 `files/crash` | 上次闪退的死因（logcat 缓冲区会滚，这个不会） |
 | 导出 JSON | 设置 → 导出（SAF） | 每个 `items[].traceId` 都在 | 离线查 traceId、核对条目是否真的进库 |
@@ -35,12 +35,12 @@
 |---|---|---|
 | `ENQUEUED` | 链接写完、`FetchQueue.enqueue` 写一行 | `OK` |
 | `FETCH_START` | **只有取页失败**才出现（带错误码与耗时） | `FAILED` |
-| `FETCH_HTTP` | 取页成功 | `OK`（`HTTP nnn` + `bytes`） |
+| `FETCH_HTTP` | 取页成功，或 1.1.0 的 Jina 失败回落 | `OK`：Jina 路径（message `Jina · HTTP n`）或本地路径（`HTTP n`，有 Jina 时带 `· 本地`）；`DEGRADED`：Jina 失败后回落（message 含 Jina 错误码/HTTP，然后**还会有下一条 FETCH_HTTP/OK**） |
 | `EXTRACT` | 抽取结束 | `OK`，或 `DEGRADED`（readability 抽不出正文、降级成 `body.text()`），或 `FAILED` |
 | `SNAPSHOT` | 快照写盘 | `OK`（message 是 `sha256 <前 12 位>`），或 `FAILED` |
 | `SAVE` | 回写 DB | `OK`、`DEGRADED`（抓取期间用户改过条目，只认领快照不覆盖标题/正文）、`FAILED`（条目已被删） |
 
-**成功的一次**是 `ENQUEUED → FETCH_HTTP → EXTRACT → SNAPSHOT → SAVE` 五行，**没有 `FETCH_START`**——这不是漏记，是口径（同一 stage 出现两行会让「走到哪一步」要靠数行数）。失败时最后一行就是失败点。
+**成功的一次**（无 Jina 或 Jina 第一次就成功）是 `ENQUEUED → FETCH_HTTP/OK → EXTRACT → SNAPSHOT → SAVE` 五行，**没有 `FETCH_START`**——这不是漏记，是口径（同一 stage 出现两行会让「走到哪一步」要靠数行数）。**Jina 失败回落时**多一条 `FETCH_HTTP/DEGRADED`（Jina 错误码/HTTP），随后才是本地 `FETCH_HTTP/OK`：看到同 stage 两行时先辨认 `DEGRADED` 这条，这是回退链的正常形态。失败时最后一行就是失败点。
 
 **排查顺序**（按记录为空/不全时依次问）：
 
@@ -89,7 +89,7 @@
 
 ## 4. 把库拉下来看（仅 debug 包）
 
-debug 包 `android:debuggable=true`，可用 `run-as`；**release 包未签名且不可调试**，`run-as` 会拒，只能看导出 JSON 与 logcat。
+debug 包 `android:debuggable=true`，可用 `run-as`；**release 包不可调试**（即使已签名），`run-as` 会拒，只能看导出 JSON 与 logcat。
 
 ```powershell
 $pkg = "dev.lumen.note"
@@ -123,8 +123,8 @@ for row in con.execute(
 | 导出「成功」但条数少了 | 导出提示文案 | 达上限（5000 条）时提示写明「已达上限，超出部分未包含」并标 `truncated`；没有这句才是问题 |
 | 点快照说「校验没通过」 | 文件是否被外部改过 | `SnapshotStore.read` 用 `snapshotSha256` 比对，不符即失败；重抓可重建 |
 | 导出文件解析不了 | 写入方式 | 用的是 `"wt"` 截断写；旧文件更长时不会留尾（否则就是这里退化了） |
-| 应用装不上 | 装的是哪个包、签名对不对 | `INSTALL_PARSE_FAILED_NO_CERTIFICATES` = 拿了未签名的 release 包（0.1.0 时代）；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` = debug 与 release 签名不同，先 `adb uninstall dev.lumen.note`（清数据）。1.0.0 验机装 `dist/shiguang-1.0.0-release.apk`（已签名），要日志装 `dist/shiguang-1.0.0-debug.apk` |
-| 便签没保存 | 是否被系统杀进程 | 已知边界：编辑器在「返回」时保存（`saveIfChanged`），进程被杀来不及；没有草稿表（[[D-005]] §8.4 的落地注释写明了） |
+| 应用装不上 | 装的是哪个包、签名对不对 | `INSTALL_PARSE_FAILED_NO_CERTIFICATES` = 拿了未签名的 release 包（0.1.0 时代）；`INSTALL_FAILED_UPDATE_INCOMPATIBLE` = debug 与 release 签名不同，先 `adb uninstall dev.lumen.note`（清数据）。1.1.0 验机装 `dist/shiguang-1.1.0-release.apk`（已签名），要日志装 `dist/shiguang-1.1.0-debug.apk`；1.0.0 release → 1.1.0 release 同签名可覆盖装 |
+| 便签没保存 | 草稿表与进程退出方式 | **1.1.0 起有草稿层**：`note_drafts` 每键入一次写一行；重开编辑器会提示「已恢复上次没写完的草稿」。若仍丢：看是否在「最后一次写盘之前」被杀（如实接受的边界，[[D-005]] §16.6）；正式保存后检查对应 `note_drafts` 行是否删除 |
 | 标题/正文没被抓取覆盖 | attempts 有没有 `SAVE/DEGRADED` | 有 = 抓取期间用户改过，这是保护不是失败 |
 | 输入含链接却只有一条 | `items.kind` / `Result.noteId` | P7 起应是**两条**（文字便签 + URL 条目，§12.2）；只有一条 = 走回旧 `AsLink` 了 |
 | 页面不大却报 `TOO_LARGE` | 设置 → 存储「单快照上限」 | `SnapshotLimits.maxBytes` 被改小（默认 4 MiB）；`SnapshotStore.write(maxBytes)` 与 `FetchPipeline` 的判据都读它 |
@@ -136,10 +136,14 @@ for row in con.execute(
 | 订阅页没有新信源 / 信源一直 PENDING 或 FAILED | `feed_sources.lastState` / `lastError`，logcat `Shiguang/Net` | 订阅刷新**不写 `capture_attempts`**（它的 itemId FK 到 items，信源不是 items 行，K52）→ 只能看 `feed_sources.lastState/lastError`；`FeedRefreshQueue` 唯一名 `feed-<sourceId>`、CONNECTED、退避 30s |
 | 订阅的「最新」不是最新那条 | `feed_entries.position` | `position` 0 = 最新，每次刷新重排（K48）；`digestFeed` 按 position 不看 pubDate |
 | 在盒子里新建的便签跑到「未归类」 | `TimelineViewModel.captureTargetFor(filter)` → `destination` → `CaptureService.categoryIdOf` | P9 修：Box→`CaptureTarget(filter.id)`，Uncategorized→显式 `CaptureTarget(null)`，All→null（走 `defaultCategoryId`）；查 `CaptureLayerTest`/`P9LayerTest.captureTargetFor` |
-| 拆分后没有藤蔓 / 「关联 N 篇」不出现 | `item_group_members` 有人吗；`TimelineUiState.linkCounts` 是否 combine 进来 | **P10 起是组不是边**：自动 `CaptureService.submitSplit` → `groups.join([noteId, linkId])`；手动 右→左滑进选择态 → `joinItems`；角标 = 组内人数 − 1（对称，每人一样）。查 `SELECT itemId, groupId FROM item_group_members`（[[D-005]] §15.2） |
+| 拆分后没有藤蔓 / 「关联 N 篇」不出现 / 锚点不重 | `item_group_members` 有人吗；`TimelineUiState.linkCounts` 是否 combine 进来；`item_group_anchors` 有没有行 | **P10 起是组不是边**：自动 `CaptureService.submitSplit` → `groups.join([noteId, linkId])`；手动从顶栏「多选」选条目 → `joinItems`；角标 = 组内人数 − 1（对称）；**1.1.0 锚点**在 `item_group_anchors`，`join` 取选定顺序第一篇，`leave` 顺位；`TimelineUiState.groupVines` 是否带出看 `observeGroupMap`（[[D-005]] §16.4） |
 | 选了三条关联，第三次提示「已在同一组」 | 是不是 `added=0 && merged=0` | 这是**正常幂等**，不是失败：三条已经同组，`join` 没有可加可并的人。用户担心的「a-b、b-c、再 c-a 成环」在组模型下不存在（K53） |
 | 详情页点「关联文档」跳走后，返回一次就回到列表（不是退回上一篇） | `ShiguangNavHost.onOpenRelated` 的 `popUpTo` | P10 有意为之：`popUpTo(Routes.DETAIL){inclusive=true}` **替换**当前详情页，详情栈恒 1 层（[[D-005]] §15.5）；想线性回退是旧行为，已否决 |
-| 装 1.0.0 后旧数据丢了 | 是不是 `adb uninstall` 过 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 只能靠卸载绕过，**卸载会清数据**。v3 迁移（`MIGRATION_2_3`）只能在同签名旧库上覆盖装时才走到；本机没有 0.1.0 的签名包，故迁移只有 Robolectric 证据（K54 邻域，[[D-005]] §15.4） |
+| 装 1.1.0 后旧数据丢了 | 是不是 `adb uninstall` 过、签名是否一致 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 只能靠卸载绕过，**卸载会清数据**。v3→v4（`MIGRATION_3_4`）可在真机用「先 1.0.0 release 再 `adb install -r` 1.1.0 release」验证（[[D-008]] 第 64 项，**未执行**）；v2→v3 仍只有 Robolectric 证据（K57） |
+| 详情/列表出现「读取快照失败」或校验不符 | `items.snapshotFile` 后缀、文件是否存在 | 1.1.0 网页新快照是 `.md`；`SnapshotScreen` 按 `snapshotFile` 传 `fileName`。没传文件名的调用会按 `.md` 优先、`.html` 兜底（K56）。旧 `.html` 仍由 WebView 渲染 |
+| 网页抓取卡很久后才有结果 / 记了一条 `FETCH_HTTP DEGRADED` | Jina 是否可达（`r.jina.ai`）、网络/代理 | 1.1.0 默认先 Jina；失败会记 `DEGRADED` 再走本地（K/§16.7）。这是回退链不是失败；8s 连接超时是设计的上限，无 key/无开关是目前限制 |
+| 复制了文字但缓冲区没东西 | 是否「回到应用」时有焦点；是否被敏感判定拦下 | Android 10+ 只在有焦点时能读，读一次 `ADDED/DUPLICATE/SENSITIVE/UNSUPPORTED/EMPTY` 记在 `Shiguang` logcat；**不读原文**。`buffer_entries` 表与 `countByDigest` 可核对。Android 12+ 的系统提示不是我们的弹窗 |
+| 缓冲区点「存下」没成为条目 | 查 `CaptureCaller.BUFFER` 的结果与当前筛选盒子 | `TimelineViewModel.promoteBuffer` 走 `CaptureService.submitText(..., BUFFER)`，目标取 `captureTargetFor(filter.value)`；成功后才 `markPromoted`。导出 JSON 里**不会有** buffer/draft 表（这是口径，不是漏导） |
 | 深色顶栏还是一只鸟 / 没有灯 | `DoorbellBar` 的 dark 判据是 `background.luminance() < 0.5` | 不是 `isSystemInDarkTheme()`：设置里显式 ThemeMode.DARK 才改 background；`stateDescription` 深色「深色·灯」/ 浅色「浅色·铃」 |
 
 ---

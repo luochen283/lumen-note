@@ -18,9 +18,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import dev.lumen.note.core.data.ThemeMode
+import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.FeedEntry
 import dev.lumen.note.core.model.FeedSource
 import dev.lumen.note.core.model.Item
@@ -34,7 +35,6 @@ import dev.lumen.note.feature.menu.GlassDoorMenu
 import dev.lumen.note.feature.menu.doorEntryTag
 import dev.lumen.note.feature.timeline.DOORBELL_BELL_TAG
 import dev.lumen.note.feature.timeline.DoorbellBell
-import dev.lumen.note.feature.timeline.swipeLeftToSelect
 import dev.lumen.note.core.design.ItemRow
 import dev.lumen.note.ui.theme.ShiguangTheme
 import org.junit.Assert.assertEquals
@@ -185,19 +185,19 @@ class P9UiTest {
     }
 
     @Test
-    fun `右向左滑动会触发选定回调`() {
-        var selected = 0
+    fun `左向右滑动会触发返回回调`() {
+        var backs = 0
         compose.setContent {
             ShiguangTheme {
                 Box(
                     modifier = Modifier
                         .size(200.dp)
                         .testTag("swipe-probe")
-                        .swipeLeftToSelect { selected += 1 },
+                        .swipeRightTo { backs += 1 },
                 )
             }
         }
-        compose.onNodeWithTag("swipe-probe").performTouchInput { swipeLeft() }
-        assertTrue("右向左滑动应触发 onSelect，实际 $selected", selected >= 1)
+        compose.onNodeWithTag("swipe-probe").performTouchInput { swipeRight() }
+        assertTrue("左→右滑动应触发返回，实际 $backs", backs >= 1)
     }
 }

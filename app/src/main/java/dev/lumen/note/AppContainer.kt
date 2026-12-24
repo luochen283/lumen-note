@@ -7,12 +7,18 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import dev.lumen.note.core.capture.AndroidClipboardReader
 import dev.lumen.note.core.capture.CaptureService
+import dev.lumen.note.core.capture.ClipboardGrate
 import dev.lumen.note.core.capture.NoteModule
 import dev.lumen.note.core.capture.RssModule
+import dev.lumen.note.core.capture.TextBufferKind
+import dev.lumen.note.core.capture.WebBufferKind
 import dev.lumen.note.core.capture.WebModule
+import dev.lumen.note.core.data.BufferRepositoryImpl
 import dev.lumen.note.core.data.CaptureLogRepositoryImpl
 import dev.lumen.note.core.data.CategoryRepositoryImpl
+import dev.lumen.note.core.data.DraftRepositoryImpl
 import dev.lumen.note.core.data.ExportService
 import dev.lumen.note.core.data.FeedRepositoryImpl
 import dev.lumen.note.core.data.ItemGroupRepositoryImpl
@@ -21,9 +27,12 @@ import dev.lumen.note.core.data.PrefsStore
 import dev.lumen.note.core.data.ShiguangDatabase
 import dev.lumen.note.core.data.SnapshotLimits
 import dev.lumen.note.core.data.SnapshotStore
+import dev.lumen.note.core.model.BufferKindHandler
+import dev.lumen.note.core.model.BufferRepository
 import dev.lumen.note.core.model.CaptureLogRepository
 import dev.lumen.note.core.model.CategoryRepository
 import dev.lumen.note.core.model.ContentModule
+import dev.lumen.note.core.model.DraftRepository
 import dev.lumen.note.core.model.FeedRepository
 import dev.lumen.note.core.model.ItemGroupRepository
 import dev.lumen.note.core.model.ItemRepository
@@ -35,6 +44,7 @@ import dev.lumen.note.core.schedule.FetchScheduler
 import dev.lumen.note.core.web.FeedRefreshQueue
 import dev.lumen.note.core.web.FetchPipeline
 import dev.lumen.note.core.web.FetchQueue
+import dev.lumen.note.core.web.JinaFetcher
 import dev.lumen.note.core.web.PageFetcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +109,28 @@ class AppContainer(context: Context) {
         CaptureLogRepositoryImpl(database)
     }
 
+    /** 1.1.0：剪切板缓冲区仓库（缓冲区永不进资料库/导出/LLM，用户点「存下」才进）。 */
+    val bufferRepository: BufferRepository by lazy { BufferRepositoryImpl(database) }
+
+    /** 1.1.0：便签草稿仓库（没写完就退出/被杀/掉电，下次回来接上）。 */
+    val draftRepository: DraftRepository by lazy { DraftRepositoryImpl(database) }
+
+    /**
+     * 1.1.0：缓冲区类型注册表。
+     * 新增一种可进缓冲区的类型 = 新写一个 [BufferKindHandler] + 这里加一行（与 [captureModules] 同一套口径）。
+     */
+    val bufferKinds: ModuleRegistry<BufferKindHandler> by lazy {
+        ModuleRegistry(listOf(WebBufferKind(), TextBufferKind()))
+    }
+
+    /** 缓冲区闸门：剪贴板 → 敏感拦截 → 注册表判类型 → 落缓冲区。 */
+    val clipboardGrate: ClipboardGrate by lazy {
+        ClipboardGrate(bufferRepository, bufferKinds, AndroidClipboardReader(appContext))
+    }
+
+    /** 1.1.0：Jina Reader 客户端（网页抓取默认路径，失败回落 [pageFetcher]）。 */
+    val jinaFetcher: JinaFetcher by lazy { JinaFetcher() }
+
     /**
      * 抓取管线（[[D-005]] §5）。
      *
@@ -126,6 +158,8 @@ class AppContainer(context: Context) {
                 val p = prefsStore.flow.first()
                 SnapshotLimits(maxBytes = p.snapshotMaxBytes, quotaBytes = p.snapshotQuotaBytes)
             },
+            // 1.1.0：先 Jina，失败回落本地 PageFetcher（见 FetchPipeline 的取页回退链）。
+            jina = jinaFetcher,
         )
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumen.note.core.design.ShiguangMarkdown
+import dev.lumen.note.core.design.swipeRightTo
 
 /**
  * 便签编辑（[[D-005]] §8.4 屏幕 2）。
@@ -61,6 +62,10 @@ fun NoteEditorScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().swipeRightTo {
+            viewModel.saveIfChanged()
+            onDone()
+        },
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

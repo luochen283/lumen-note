@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.lumen.note.ShiguangApp
 import dev.lumen.note.core.data.SnapshotStore
+import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.FeedRepository
 import dev.lumen.note.feature.detail.SnapshotUiState
 import dev.lumen.note.feature.detail.SnapshotWebView
@@ -95,6 +96,7 @@ fun FeedSnapshotScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     Scaffold(
+        modifier = Modifier.fillMaxSize().swipeRightTo(onBack),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(

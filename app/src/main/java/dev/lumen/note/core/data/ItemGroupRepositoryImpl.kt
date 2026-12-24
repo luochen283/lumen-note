@@ -2,6 +2,7 @@ package dev.lumen.note.core.data
 
 import androidx.room.withTransaction
 import dev.lumen.note.core.model.GroupJoin
+import dev.lumen.note.core.model.GroupVineInfo
 import dev.lumen.note.core.model.Ids
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.ItemGroup
@@ -30,7 +31,20 @@ class ItemGroupRepositoryImpl(private val db: ShiguangDatabase) : ItemGroupRepos
         dao.observeRelatedItems(itemId).map { list -> list.map { it.toModel() } }
 
     override fun observeGroupOf(itemId: String): Flow<ItemGroup?> =
-        dao.observeGroupOf(itemId).map { e -> e?.let { ItemGroup(id = it.id, createdAt = it.createdAt) } }
+        dao.observeGroupOf(itemId).map { e ->
+            e?.let { ItemGroup(id = it.id, createdAt = it.createdAt, anchorItemId = it.anchorItemId) }
+        }
+
+    override fun observeGroupMap(): Flow<Map<String, GroupVineInfo>> =
+        dao.observeGroupMap().map { rows ->
+            rows.associate {
+                it.itemId to GroupVineInfo(
+                    groupId = it.groupId,
+                    memberCount = it.memberCount,
+                    anchorItemId = it.anchorItemId,
+                )
+            }
+        }
 
     /**
      * 并组。
@@ -77,7 +91,20 @@ class ItemGroupRepositoryImpl(private val db: ShiguangDatabase) : ItemGroupRepos
 
             // 搬空的旧组删掉（成员行已随 putMember 改到目标组，这里只剩空壳）。
             for (g in touched) {
-                if (g != target && dao.memberCount(g) == 0) dao.deleteGroup(g)
+                if (g != target && dao.memberCount(g) == 0) {
+                    dao.deleteGroup(g)
+                    dao.deleteAnchor(g)
+                }
+            }
+
+            // 1.1.0：锚点 = 用户**第一个选定**的那篇。旧数据没有锚点时补一个：
+            // 仍按本次选定的顺序找第一篇已进目标组的；都没有才退回组内最早加入的成员。
+            if (dao.anchorOf(target) == null) {
+                val anchor = list.firstOrNull { dao.groupIdOf(it) == target }
+                    ?: dao.firstMember(target)
+                if (anchor != null) {
+                    dao.putAnchor(ItemGroupAnchorEntity(groupId = target, itemId = anchor))
+                }
             }
 
             GroupJoin(
@@ -99,10 +126,17 @@ class ItemGroupRepositoryImpl(private val db: ShiguangDatabase) : ItemGroupRepos
     override suspend fun leave(itemId: String): Result<Unit> = runCatching {
         db.withTransaction {
             val groupId = dao.groupIdOf(itemId) ?: return@withTransaction
+            val wasAnchor = dao.anchorOf(groupId) == itemId
             dao.deleteMember(itemId)
             if (dao.memberCount(groupId) <= 1) {
                 dao.deleteMembersOfGroup(groupId)
                 dao.deleteGroup(groupId)
+                dao.deleteAnchor(groupId)
+            } else if (wasAnchor || dao.anchorOf(groupId) == null) {
+                // 锚点走了：顺位给组里最早加入的那篇，组不会没有锚点。
+                val next = dao.firstMember(groupId)
+                if (next == null) dao.deleteAnchor(groupId)
+                else dao.putAnchor(ItemGroupAnchorEntity(groupId = groupId, itemId = next))
             }
         }
     }

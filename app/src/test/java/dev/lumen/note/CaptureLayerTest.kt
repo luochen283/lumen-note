@@ -21,6 +21,7 @@ import dev.lumen.note.core.model.Ids
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.ItemCounts
 import dev.lumen.note.core.model.GroupJoin
+import dev.lumen.note.core.model.GroupVineInfo
 import dev.lumen.note.core.model.ItemGroup
 import dev.lumen.note.core.model.ItemGroupRepository
 import dev.lumen.note.core.model.ItemKind
@@ -353,6 +354,7 @@ class CaptureLayerTest {
         override fun observeCounts() = flowOf(emptyMap<String, Int>())
         override fun observeRelatedItems(itemId: String) = flowOf(emptyList<Item>())
         override fun observeGroupOf(itemId: String) = flowOf<ItemGroup?>(null)
+        override fun observeGroupMap() = flowOf(emptyMap<String, GroupVineInfo>())
         override suspend fun join(ids: Collection<String>, now: Long): Result<GroupJoin> {
             joins.add(ids.toList() to now)
             return Result.success(GroupJoin(groupId = "g1", members = ids.size, added = ids.size))

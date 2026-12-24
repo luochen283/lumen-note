@@ -432,12 +432,17 @@ interface ItemGroupDao {
     )
     fun observeRelatedItems(itemId: String): Flow<List<ItemEntity>>
 
-    /** 这一条所在的组；不在组里返回 null。 */
+    /**
+     * 这一条所在的组；不在组里返回 null。
+     * 1.1.0：同时带出锚点（子查询读 `item_group_anchors`，与 [observeGroupMap] 同一口径）。
+     */
     @Query(
-        "SELECT g.* FROM item_groups g JOIN item_group_members m ON m.groupId = g.id " +
+        "SELECT g.id AS id, g.createdAt AS createdAt, " +
+            "(SELECT a.itemId FROM item_group_anchors a WHERE a.groupId = g.id) AS anchorItemId " +
+            "FROM item_groups g JOIN item_group_members m ON m.groupId = g.id " +
             "WHERE m.itemId = :itemId LIMIT 1"
     )
-    fun observeGroupOf(itemId: String): Flow<ItemGroupEntity?>
+    fun observeGroupOf(itemId: String): Flow<ItemGroupRow?>
 
     @Query("SELECT groupId FROM item_group_members WHERE itemId = :itemId")
     suspend fun groupIdOf(itemId: String): String?
@@ -471,9 +476,96 @@ interface ItemGroupDao {
 
     @Query("SELECT COUNT(*) FROM item_group_members")
     suspend fun memberTotal(): Int
+
+    // ---- P11（1.1.0）：锚点 = 用户第一个选定的那篇（[GroupMemberRow.anchorItemId]）
+
+    @Query("SELECT itemId FROM item_group_members WHERE groupId = :groupId ORDER BY joinedAt ASC LIMIT 1")
+    suspend fun firstMember(groupId: String): String?
+
+    @Query("SELECT itemId FROM item_group_anchors WHERE groupId = :groupId")
+    suspend fun anchorOf(groupId: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAnchor(anchor: ItemGroupAnchorEntity)
+
+    @Query("DELETE FROM item_group_anchors WHERE groupId = :groupId")
+    suspend fun deleteAnchor(groupId: String)
+
+    /**
+     * 时光流要的组信息：每条属于组（>1 人）的文档 → 组 id、锚点、组人数。
+     * 锚点用标量子查询而不是 LEFT JOIN：本项目 sqlite 的方言不保证支持外连接。
+     */
+    @Query(
+        "SELECT m.itemId AS itemId, m.groupId AS groupId, " +
+            "(SELECT a.itemId FROM item_group_anchors a WHERE a.groupId = m.groupId) AS anchorItemId, " +
+            "(SELECT COUNT(*) FROM item_group_members m2 WHERE m2.groupId = m.groupId) AS memberCount " +
+            "FROM item_group_members m " +
+            "WHERE (SELECT COUNT(*) FROM item_group_members m3 WHERE m3.groupId = m.groupId) > 1"
+    )
+    fun observeGroupMap(): Flow<List<GroupMemberRow>>
 }
 
 data class GroupMemberCount(
     val id: String,
     val memberCount: Int,
 )
+
+/** `observeGroupOf` 的一行：组本身 + 锚点。 */
+data class ItemGroupRow(
+    val id: String,
+    val createdAt: Long,
+    val anchorItemId: String?,
+)
+
+/** `observeGroupMap` 的一行：成员、组、锚点、组人数。字段名必须与 SQL 别名一致。 */
+data class GroupMemberRow(
+    val itemId: String,
+    val groupId: String,
+    val anchorItemId: String?,
+    val memberCount: Int,
+)
+
+// ------------------------------------------------ P11（1.1.0）：剪切板缓冲区 / 草稿
+
+@Dao
+interface BufferDao {
+
+    @Query("SELECT * FROM buffer_entries WHERE state = 'PENDING' ORDER BY createdAt DESC")
+    fun observePending(): Flow<List<BufferEntryEntity>>
+
+    @Query("SELECT * FROM buffer_entries WHERE id = :id")
+    suspend fun find(id: String): BufferEntryEntity?
+
+    /** 去重：任何状态的历史行都算（存下/丢掉过的不再冒出来）。 */
+    @Query("SELECT COUNT(*) FROM buffer_entries WHERE diggest = :diggest")
+    suspend fun countByDigest(diggest: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(entity: BufferEntryEntity)
+
+    @Query("UPDATE buffer_entries SET state = :state WHERE id = :id")
+    suspend fun markState(id: String, state: String): Int
+
+    @Query("UPDATE buffer_entries SET state = 'DISMISSED' WHERE state = 'PENDING'")
+    suspend fun dismissAll(): Int
+
+    /** 非待处理历史，新→旧；仓库据此裁掉超过上限的旧行。 */
+    @Query("SELECT id FROM buffer_entries WHERE state != 'PENDING' ORDER BY createdAt DESC")
+    suspend fun historyIds(): List<String>
+
+    @Query("DELETE FROM buffer_entries WHERE id = :id")
+    suspend fun delete(id: String): Int
+}
+
+@Dao
+interface DraftDao {
+
+    @Query("SELECT * FROM note_drafts WHERE draftKey = :draftKey")
+    suspend fun find(draftKey: String): NoteDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entity: NoteDraftEntity)
+
+    @Query("DELETE FROM note_drafts WHERE draftKey = :draftKey")
+    suspend fun delete(draftKey: String): Int
+}

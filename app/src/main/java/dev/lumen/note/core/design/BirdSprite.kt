@@ -92,26 +92,3 @@ object BirdSprite {
         return bitmap
     }
 }
-
-/**
- * 「鸟偶尔落到横杆上」这件事的判定——**纯函数**（[[D-005]] §8.7）。
- *
- * 为什么做成「时间函数」而不是「随机 + 每秒掷一次骰子」：
- * 随机掷骰子没法测，而且一旦掷出「在」就会有一段时间没法解释；
- * 一个由毫秒数直接算出来的确定窗口，是**可复现**的——同一时刻问两次答案一致，
- * 测试只要把时刻摆到窗口边界上就能断言。这是彩蛋，但判定不该是笔糊涂账。
- *
- * 周期 5 分钟一次，每次停 8 秒：约 2.7% 的时间在场——「偶尔」。
- * 窗口放在周期第 42 秒，是为了不在「刚打开应用」那一瞬间出现（让人以为它是主体）。
- */
-object BirdVisit {
-
-    const val PERIOD_MS = 5 * 60_000L
-    const val OFFSET_MS = 42_000L
-    const val STAY_MS = 8_000L
-
-    fun perchAt(nowMillis: Long): Boolean {
-        val phase = Math.floorMod(nowMillis, PERIOD_MS)
-        return phase in OFFSET_MS until (OFFSET_MS + STAY_MS)
-    }
-}

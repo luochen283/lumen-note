@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lumen.note.core.model.CaptureState
+import dev.lumen.note.core.model.GroupVineInfo
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.ItemKind
 
@@ -60,93 +61,132 @@ fun ItemRow(
      * 拖拽与这个入口最终调用同一个 ViewModel 方法，不是两套逻辑（[[D-006]] F8）。
      */
     onClassify: (() -> Unit)? = null,
-    /** P9：有被关联的文档时在卡片底部留 24dp 画「背后叠置的藤蔓」。 */
+    /** P9：有被关联的文档时在卡片底部留空档画「背后叠置的藤蔓」。 */
     linkedCount: Int = 0,
     /** P9：多选态。选中时的底色与边框。 */
     selected: Boolean = false,
+    /**
+     * 1.1.0：所在组的藤蔓信息（人数 / 锚点）。null = 不在任何组或组已不足两人。
+     * 覆盖档由 `GroupVineInfo.vineLevel(item.id)` 算，不在这里再写一遍人数判断。
+     */
+    groupVine: GroupVineInfo? = null,
+    /** 1.1.0：下方紧邻同组（列表显示顺序里）；在卡片底边露出一点藤蔓。 */
+    connectedToNext: Boolean = false,
+    /** 1.1.0：上方紧邻同组；在卡片顶边露出一点藤蔓。 */
+    connectedFromPrev: Boolean = false,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        // 1dp 细边、无阴影（[[D-005]] §8.3）。阴影在浅色莫兰迪底上显脏，
-        // 用一条 outlineVariant 的分隔线代替层级感。
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-        ),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    val vineLevel = groupVine?.vineLevel(item.id) ?: 0
+    val hasOverlay = vineLevel > 0 || connectedToNext || connectedFromPrev
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            // 1dp 细边、无阴影（[[D-005]] §8.3）。阴影在浅色莫兰迪底上显脏，
+            // 用一条 outlineVariant 的分隔线代替层级感。
+            border = BorderStroke(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
         ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    text = item.displayTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Timestamp(item.createdAt, Modifier.padding(start = 12.dp))
-            }
-
-            val preview = previewOf(item)
-            if (preview.isNotBlank()) {
-                Text(
-                    text = preview,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = kindLabel(item),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val state = stateLabel(item)
-                if (state != null) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
                     Text(
-                        text = " · $state",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                        text = item.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Timestamp(item.createdAt, Modifier.padding(start = 12.dp))
+                }
+
+                val preview = previewOf(item)
+                if (preview.isNotBlank()) {
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (item.pinned) {
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = " · 置顶",
+                        text = kindLabel(item),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                // 归类入口（[[D-005]] §8.5 的列表路径）。
-                // 用 Spacer 把按钮推到行尾，而不是给它 weight：
-                // weight 会让按钮吃掉剩余宽度，长标题行里的点击热区变得不可预测。
-                Spacer(Modifier.weight(1f))
-                if (onClassify != null) {
-                    TextButton(
-                        onClick = onClassify,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
+                    val state = stateLabel(item)
+                    if (state != null) {
                         Text(
-                            text = "移入盒子",
+                            text = " · $state",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (item.pinned) {
+                        Text(
+                            text = " · 置顶",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                    // 归类入口（[[D-005]] §8.5 的列表路径）。
+                    // 用 Spacer 把按钮推到行尾，而不是给它 weight：
+                    // weight 会让按钮吃掉剩余宽度，长标题行里的点击热区变得不可预测。
+                    Spacer(Modifier.weight(1f))
+                    if (onClassify != null) {
+                        TextButton(
+                            onClick = onClassify,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = "移入盒子",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                if (linkedCount > 0) {
+                    LinkedVineStrip(linkedCount)
                 }
             }
+        }
 
-            if (linkedCount > 0) {
-                LinkedVineStrip(linkedCount)
+        // 爬山虎覆盖与相邻连接画在卡片上层（不接收指针）。颜色取主题，不写死。
+        if (hasOverlay) {
+            val vineColor = MaterialTheme.colorScheme.primary
+            Canvas(
+                modifier = Modifier.matchParentSize().semantics {
+                    contentDescription = when {
+                        vineLevel > 0 -> "同组藤蔓覆盖 $vineLevel 档"
+                        connectedFromPrev -> "接上一张的藤蔓"
+                        else -> "接下一张的藤蔓"
+                    }
+                },
+            ) {
+                val line = 1.4.dp.toPx()
+                if (vineLevel > 0) {
+                    drawGroupIvyCoverage(
+                        level = vineLevel,
+                        color = vineColor,
+                        strokeWidth = line,
+                        anchor = groupVine?.isAnchor(item.id) == true,
+                    )
+                }
+                if (connectedFromPrev) drawIvyPeek(downward = false, color = vineColor, strokeWidth = line)
+                if (connectedToNext) drawIvyPeek(downward = true, color = vineColor, strokeWidth = line)
             }
         }
     }
@@ -163,18 +203,18 @@ fun ItemRow(
 private fun LinkedVineStrip(linkedCount: Int) {
     val main = MaterialTheme.colorScheme.primary
     Box(
-        modifier = Modifier.fillMaxWidth().height(24.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp)
             .semantics { contentDescription = "关联 $linkedCount 篇" },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(24.dp)) {
+        Canvas(modifier = Modifier.matchParentSize()) {
             drawLinkedVineStack(count = linkedCount, color = main, strokeWidth = 1.4.dp.toPx())
         }
         Text(
             text = "关联 $linkedCount 篇",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 0.dp),
+            modifier = Modifier.padding(vertical = 2.dp),
         )
     }
 }

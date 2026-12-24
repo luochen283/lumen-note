@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,9 +49,11 @@ import dev.lumen.note.core.design.VineBucketUi
 import dev.lumen.note.core.design.VineLayout
 import dev.lumen.note.core.design.VinePeriod
 import dev.lumen.note.core.design.VineZoom
-import dev.lumen.note.core.design.drawGinkgoLeaf
-import dev.lumen.note.core.design.drawGinkgoNode
+import dev.lumen.note.core.design.drawBostonIvyLeaf
+import dev.lumen.note.core.design.drawIvyNode
 import dev.lumen.note.core.design.drawVineSpine
+import dev.lumen.note.core.design.paperGrain
+import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.ItemKind
 import dev.lumen.note.core.model.ItemRepository
@@ -103,33 +105,39 @@ fun AxisScreen(
     viewModel: AxisViewModel = viewModel(factory = AxisViewModel.Factory),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "时光轴",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                },
-                navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("返回", style = MaterialTheme.typography.bodyMedium)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
+    // 1.1.0：左→右滑 = 返回（与主页面打开左侧菜单同一个方向；统一手势层，见 Gestures.kt）。
+    Box(modifier = Modifier.fillMaxSize().swipeRightTo(onBack)) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize().paperGrain(
+                color = MaterialTheme.colorScheme.onBackground,
+            ),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "时光轴",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    },
+                    navigationIcon = {
+                        TextButton(onClick = onBack) {
+                            Text("返回", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                )
+            },
+        ) { padding ->
+            AxisBody(
+                items = state.items,
+                onOpenItem = onOpenItem,
+                modifier = Modifier.padding(padding),
             )
-        },
-    ) { padding ->
-        AxisBody(
-            items = state.items,
-            onOpenItem = onOpenItem,
-            modifier = Modifier.padding(padding),
-        )
+        }
     }
 }
 
@@ -171,8 +179,8 @@ fun AxisBody(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 衬底的两片银杏叶：纸的纹理，不是主体。
-        GinkgoBackdrop()
+        // 衬底的两片爬山虎叶（1.1.0：取代银杏叶，与主列表/门上的藤蔓同一套叶形）。
+        IvyBackdrop()
 
         Column(modifier = Modifier.fillMaxSize()) {
             Text(
@@ -275,13 +283,13 @@ private fun FilterFold(
     }
 }
 
-/** 两片大叶子的衬底。位置刻意偏出边界，只露出一部分，像纸上的水印。 */
+/** 两片大爬山虎叶的衬底。位置刻意偏出边界，只露出一部分，像纸上的水印。 */
 @Composable
-private fun GinkgoBackdrop() {
+private fun IvyBackdrop() {
     val fill = MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
     val stroke = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
     Canvas(modifier = Modifier.fillMaxSize()) {
-        drawGinkgoLeaf(
+        drawBostonIvyLeaf(
             center = Offset(size.width * 0.08f, size.height * 0.88f),
             radius = size.width * 0.30f,
             rotationDeg = -32f,
@@ -289,7 +297,7 @@ private fun GinkgoBackdrop() {
             stroke = stroke,
             strokeWidth = 1.dp.toPx(),
         )
-        drawGinkgoLeaf(
+        drawBostonIvyLeaf(
             center = Offset(size.width * 0.96f, size.height * 0.14f),
             radius = size.width * 0.22f,
             rotationDeg = 148f,
@@ -391,7 +399,7 @@ private fun VineBucketRow(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
-                modifier = Modifier.fillMaxWidth().height(46.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -400,7 +408,7 @@ private fun VineBucketRow(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .drawBehind {
-                            drawGinkgoNode(
+                            drawIvyNode(
                                 center = Offset(size.width / 2f, size.height / 2f),
                                 radius = 15.dp.toPx(),
                                 fill = leafFill,

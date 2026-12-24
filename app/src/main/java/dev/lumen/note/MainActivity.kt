@@ -20,12 +20,21 @@ import kotlinx.coroutines.launch
 /**
  * 唯一的 Activity（[[D-005]] §2）。
  *
- * 两件事：挂 Compose 内容树，以及接系统分享（`ACTION_SEND` + `text/plain`）。
+ * 职责：挂 Compose 内容树，接系统分享（`ACTION_SEND` + `text/plain`）与划词菜单
+ * （`ACTION_PROCESS_TEXT`，系统选中文字后「丢进拾光」），以及在回到前台时读一次剪贴板进缓冲区。
  *
  * 分享进来的内容**不单独开页面**：直接写库，然后用户看到的就是时光流里多了一条。
  * 给分享单独做一个确认页会打断「我正在别的应用里，只是顺手存一下」这个动作。
+ *
+ * 1.1.0 剪贴板读取的边界（[[D-005]] §16.1）：Android 10+ 只有前台有焦点时才读得到，
+ * Android 12+ 每读一次系统会弹提示。所以**每次回到前台只读一次**——在 [onResume] 置位、
+ * [onWindowFocusChanged] 拿到焦点时消费；不做轮询。读到的内容先进缓冲区（不直接入库），
+ * 疑似敏感内容在闸门处丢弃。
  */
 class MainActivity : ComponentActivity() {
+
+    /** 本次前台会话是否还没读过剪贴板（[onResume] 置 true，读一次后置 false）。 */
+    private var clipboardWanted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -46,7 +55,7 @@ class MainActivity : ComponentActivity() {
         }
         // 只有首次创建才处理：转屏重建时 savedInstanceState 非空，
         // 再处理一次会把同一条内容重复入库。
-        if (savedInstanceState == null) handleShareIntent(intent)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
     }
 
     /**
@@ -56,11 +65,41 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
+        // 已经在前台收新意图时不会重走 onResume：这里补一次剪贴板读取（仅当已有焦点）。
+        captureClipboardIfFocused()
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+    override fun onResume() {
+        super.onResume()
+        // 每次回到前台只读一次剪贴板：平台读一次有一次的代价（Android 12+ 会弹提示）。
+        clipboardWanted = true
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) captureClipboardIfFocused()
+    }
+
+    private fun captureClipboardIfFocused() {
+        if (!clipboardWanted || !hasWindowFocus()) return
+        clipboardWanted = false
+        val container = ShiguangApp.containerOrNull(application) ?: return
+        lifecycleScope.launch {
+            val result = container.clipboardGrate.captureClipboard()
+            // 只记结果，不记剪贴板内容（隐私约束 [[D-005]] §9）。
+            Log.i(ShiguangApp.TAG, "剪贴板进缓冲区结果=$result")
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        when (intent?.action) {
+            Intent.ACTION_SEND -> handleSharedText(intent)
+            Intent.ACTION_PROCESS_TEXT -> handleSelectedText(intent)
+        }
+    }
+
+    private fun handleSharedText(intent: Intent) {
         if (intent.type?.startsWith("text/") != true) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         if (text.isEmpty()) return
@@ -71,7 +110,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // referrer 在多数系统上能拿到来源包名，拿不到就是 null，不影响主流程。
-        val sourceApp = runCatching { referrer?.host }.getOrNull()
+        val sourceApp = sourceAppOf()
 
         lifecycleScope.launch {
             val result = container.captureService.submitText(text, sourceApp, caller = CaptureCaller.SHARE)
@@ -82,4 +121,28 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /**
+     * 1.1.0：划词菜单「丢进拾光」。
+     *
+     * 与分享共用 [CaptureService] 的唯一写入口，只是调用方身份换成 [CaptureCaller.SELECTION]。
+     * 这里不把文字写回选区（没有替换语义）：用户要的是「存一下」，不是「改一下原文」。
+     */
+    private fun handleSelectedText(intent: Intent) {
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        val container = ShiguangApp.containerOrNull(application) ?: run {
+            Log.w(ShiguangApp.TAG, "容器未初始化，划词内容丢弃")
+            return
+        }
+        lifecycleScope.launch {
+            val result = container.captureService.submitText(text, null, caller = CaptureCaller.SELECTION)
+            Log.i(ShiguangApp.TAG, "划词入库结果=$result")
+            if (result is CaptureService.Result.Failed) {
+                Log.w(ShiguangApp.TAG, "划词入库失败：${result.reason}")
+            }
+        }
+    }
+
+    private fun sourceAppOf(): String? = runCatching { referrer?.host }.getOrNull()
 }

@@ -1,5 +1,6 @@
 package dev.lumen.note
 
+import dev.lumen.note.core.data.SnapshotFormat
 import dev.lumen.note.core.data.SnapshotStore
 import dev.lumen.note.core.model.Ids
 import org.junit.After
@@ -231,6 +232,45 @@ class SnapshotStoreTest {
         assertFalse("前置条件：目录还不存在", store.root().exists())
         store.write(id, "内容").getOrThrow()
         assertTrue(store.root().isDirectory)
+    }
+
+    @Test
+    fun `Markdown 快照用 md 后缀，不给文件名也能按现存格式读回`() {
+        val id = Ids.newItemId()
+        val md = "# 标题\n\n正文"
+        val ref = store.write(id, md, format = SnapshotFormat.MARKDOWN).getOrThrow()
+
+        assertEquals("$id.md", ref.fileName)
+        assertEquals(SnapshotFormat.MARKDOWN, SnapshotStore.formatOf(ref.fileName))
+        assertEquals(SnapshotFormat.HTML, SnapshotStore.formatOf("$id.html"))
+        assertEquals(
+            "不传 fileName 时找得到 .md",
+            md,
+            store.read(id, ref.sha256).getOrThrow(),
+        )
+        assertEquals(md, store.read(id, ref.sha256, ref.fileName).getOrThrow())
+
+        // 1.0.0 的 HTML 仍按 HTML 读。
+        val old = Ids.newItemId()
+        val oldRef = store.write(old, "<html>旧快照</html>").getOrThrow()
+        assertEquals(
+            "<html>旧快照</html>",
+            store.read(old, oldRef.sha256).getOrThrow(),
+        )
+    }
+
+    @Test
+    fun `同一 id 的 html 与 md 都在时 delete 两种一起清掉`() {
+        val id = Ids.newItemId()
+        store.write(id, "<html>旧</html>").getOrThrow()
+        store.write(id, "# 新", format = SnapshotFormat.MARKDOWN).getOrThrow()
+
+        assertEquals(2, store.count())
+        assertTrue(store.delete(id))
+        assertEquals(0, store.count())
+        assertFalse(File(store.root(), "$id.html").exists())
+        assertFalse(File(store.root(), "$id.md").exists())
+        assertFalse("临时文件不会被当作快照", SnapshotStore.isValidSnapshotFileName("$id.md.tmp"))
     }
 
     @Test

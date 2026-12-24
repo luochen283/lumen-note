@@ -37,6 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumen.note.ShiguangApp
 import dev.lumen.note.core.data.ThemeMode
 import dev.lumen.note.core.design.ByteFormat
+import dev.lumen.note.core.design.swipeRightTo
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +75,7 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().swipeRightTo(onBack),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

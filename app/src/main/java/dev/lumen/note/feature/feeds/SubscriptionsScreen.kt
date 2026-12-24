@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumen.note.core.design.TimeFormat
+import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.FeedEntry
 import dev.lumen.note.core.model.FeedState
 
@@ -73,6 +74,7 @@ fun SubscriptionsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().swipeRightTo(onBack),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

@@ -321,10 +321,14 @@ class P9DataTest {
             raw.close()
         }
 
-        // v1 的老用户要能一路升到 v3：两条迁移都要挂上（只挂 1→2 会在 open 时抛
-        // 「A migration from 1 to 3 was required but not found」）。
+        // v1 的老用户要能一路升到 v4：每条迁移都要挂上（漏一条会在 open 时抛
+        // 「A migration from 1 to 4 was required but not found」）。
         val room = Room.databaseBuilder(context, ShiguangDatabase::class.java, name)
-            .addMigrations(ShiguangDatabase.MIGRATION_1_2, ShiguangDatabase.MIGRATION_2_3)
+            .addMigrations(
+                ShiguangDatabase.MIGRATION_1_2,
+                ShiguangDatabase.MIGRATION_2_3,
+                ShiguangDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -371,7 +375,11 @@ class P9DataTest {
         }
 
         val room = Room.databaseBuilder(context, ShiguangDatabase::class.java, name)
-            .addMigrations(ShiguangDatabase.MIGRATION_1_2, ShiguangDatabase.MIGRATION_2_3)
+            .addMigrations(
+                ShiguangDatabase.MIGRATION_1_2,
+                ShiguangDatabase.MIGRATION_2_3,
+                ShiguangDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -380,6 +388,11 @@ class P9DataTest {
             assertEquals(3, room.itemGroupDao().memberTotal())
             val related = ItemGroupRepositoryImpl(room).observeRelatedItems("b").first()
             assertEquals(setOf("a", "c"), related.map { it.id }.toSet())
+            // v3→v4 还要给老组回填锚点：三条同组，锚点唯一且非空。
+            val vine = ItemGroupRepositoryImpl(room).observeGroupMap().first()
+            assertEquals(3, vine.size)
+            assertEquals("老组必须回填一个锚点", 1, vine.values.map { it.anchorItemId }.distinct().size)
+            assertNotNull("老组的锚点不能是 null", vine.values.first().anchorItemId)
 
             // 边表已经被 DROP：再查它就是 no such table
             val stillThere = runCatching {

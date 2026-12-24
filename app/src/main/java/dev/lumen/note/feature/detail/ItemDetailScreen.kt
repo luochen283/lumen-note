@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumen.note.core.design.ByteFormat
 import dev.lumen.note.core.design.ShiguangMarkdown
 import dev.lumen.note.core.design.TimeFormat
+import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.CaptureAttempt
 import dev.lumen.note.core.model.CaptureState
 import dev.lumen.note.core.model.Item
@@ -73,6 +74,7 @@ fun ItemDetailScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().swipeRightTo(onBack),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

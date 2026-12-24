@@ -17,6 +17,7 @@ import dev.lumen.note.core.model.ItemKind
 import dev.lumen.note.core.model.ItemRepository
 import dev.lumen.note.core.web.FetchErrorCode
 import dev.lumen.note.core.web.FetchPipeline
+import dev.lumen.note.core.web.JinaFetcher
 import dev.lumen.note.core.web.PageFetcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -120,6 +121,7 @@ class FetchPipelineTest {
     private fun pipeline(
         fetcher: PageFetcher = fetcher(),
         limits: SnapshotLimits = SnapshotLimits(SnapshotStore.MAX_SNAPSHOT_BYTES, SnapshotStore.QUOTA_BYTES),
+        jina: JinaFetcher? = null,
     ) = FetchPipeline(
         fetcher = fetcher,
         items = items,
@@ -127,6 +129,17 @@ class FetchPipelineTest {
         logs = logs,
         now = { CLOCK_BASE },
         limits = { limits },
+        jina = jina,
+    )
+
+    /** 指向 MockWebServer 的 Jina 客户端；本地抓取仍用 [fetcher]。 */
+    private fun jinaAgainst(server: MockWebServer) = JinaFetcher(
+        client = PageFetcher.client(
+            connectTimeoutMs = 2_000,
+            readTimeoutMs = 2_000,
+            callTimeoutMs = 4_000,
+        ),
+        baseUrl = server.url("/jina/").toString(),
     )
 
     private suspend fun newWebItem(url: String, title: String = "待抓取"): Item {
@@ -171,10 +184,11 @@ class FetchPipelineTest {
         assertNotNull(after.snapshotSha256)
         assertEquals("原链接必须保留：抓取不会改写 item.url", item.url, after.url)
 
-        // 快照必须真落盘、能被读回、sha 对得上。
-        val html = snapshots.read(item.id, after.snapshotSha256).getOrThrow()
-        assertTrue("快照应是完整 HTML 文档", html.startsWith("<!DOCTYPE html>"))
-        assertTrue("快照应保留正文", html.contains("这是一段正文"))
+        // 快照必须真落盘、能被读回、sha 对得上。1.1.0 起普通网页存 Markdown（`.md`）。
+        assertTrue("新快照应是 .md", after.snapshotFile!!.endsWith(".md"))
+        val markdown = snapshots.read(item.id, after.snapshotSha256, after.snapshotFile).getOrThrow()
+        assertTrue("快照里标题应转成 Markdown 标题", markdown.contains("# 拾光测试页"))
+        assertTrue("快照应保留正文", markdown.contains("这是一段正文"))
 
         // 阶段链：取页成功时不写 FETCH_START（见 FetchPipeline.run 的口径注释）。
         val stages = stagesOf(item.id)
@@ -210,12 +224,14 @@ class FetchPipelineTest {
 
         assertTrue(pipeline().runFor(item.id) is FetchPipeline.Outcome.Saved)
 
-        val html = snapshots.read(item.id, items.find(item.id)!!.snapshotSha256).getOrThrow()
-        assertFalse("快照里不许有 script 标签", html.contains("<script", ignoreCase = true))
-        assertFalse("快照里不许有 iframe", html.contains("<iframe", ignoreCase = true))
-        assertFalse("快照里不许有 onclick 属性", html.contains("onclick", ignoreCase = true))
-        assertFalse("快照里不许有 javascript: 链接", html.contains("javascript:", ignoreCase = true))
-        assertTrue("但正文本身要留着", html.contains("正文段落"))
+        val after = items.find(item.id)!!
+        val markdown = snapshots.read(item.id, after.snapshotSha256, after.snapshotFile).getOrThrow()
+        assertFalse("快照里不许有 script 标签", markdown.contains("<script", ignoreCase = true))
+        assertFalse("快照里不许有 iframe", markdown.contains("<iframe", ignoreCase = true))
+        assertFalse("快照里不许有 onclick 属性", markdown.contains("onclick", ignoreCase = true))
+        assertFalse("快照里不许有 javascript: 链接", markdown.contains("javascript:", ignoreCase = true))
+        assertTrue("但正文本身要留着", markdown.contains("正文段落"))
+        assertFalse("脚本内容也不该被文字化进来", markdown.contains("alert('xss')"))
     }
 
     // ------------------------------------------------------- ② 404
@@ -590,6 +606,59 @@ class FetchPipelineTest {
         assertNotNull(items.find(item.id)!!.errorCode)
     }
 
+    // ---------------------------------------------- ⑨ 1.1.0 Jina 优先 + 本地兜底
+
+    @Test
+    fun `Jina 成功时不回落本地，正文与快照都是 Markdown`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/plain; charset=utf-8")
+                .setBody(JINA_PAGE)
+        )
+        val item = newWebItem(server.url("/jina-target").toString())
+        val outcome = pipeline(jina = jinaAgainst(server)).runFor(item.id)
+
+        assertTrue("期望 Saved，实际 $outcome", outcome is FetchPipeline.Outcome.Saved)
+        assertEquals("Jina 成功就不该再打本地页", 1, server.requestCount)
+        val after = items.find(item.id)!!
+        assertEquals(CaptureState.OK, after.captureState)
+        assertEquals("标题用 Jina 返回的 Title", "Jina 标题", after.title)
+        assertEquals("正文直接用 Jina 的 Markdown", "# 来自 Jina 的正文\n\n第二段", after.body)
+        assertTrue("Jina 路径也要落 .md 快照", after.snapshotFile!!.endsWith(".md"))
+        assertFalse("Markdown 快照不该带 HTML 文档头", after.body.contains("<!DOCTYPE"))
+        val stages = stagesOf(item.id)
+        assertTrue(stages.contains(AttemptStage.FETCH_HTTP to AttemptStatus.OK))
+        assertTrue(stages.contains(AttemptStage.EXTRACT to AttemptStatus.OK))
+        assertTrue(stages.contains(AttemptStage.SNAPSHOT to AttemptStatus.OK))
+        val http = logs.observeByItem(item.id).first().first { it.stage == AttemptStage.FETCH_HTTP }
+        assertTrue("取页记录应标明走了 Jina：${http.message}", http.message.orEmpty().contains("Jina"))
+    }
+
+    @Test
+    fun `Jina 失败会记 DEGRADED 并回落本地，本地结果仍存 Markdown`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("jina busy"))
+        server.enqueue(htmlResponse(NORMAL_PAGE, contentType = "text/html; charset=utf-8"))
+        val item = newWebItem(server.url("/fallback").toString())
+        val outcome = pipeline(jina = jinaAgainst(server)).runFor(item.id)
+
+        assertTrue("回落本地后应成功，实际 $outcome", outcome is FetchPipeline.Outcome.Saved)
+        assertEquals("一次 Jina + 一次本地", 2, server.requestCount)
+        val after = items.find(item.id)!!
+        assertEquals("本地回落后标题取 og:title", "拾光测试页", after.title)
+        assertTrue(after.body.contains("这是一段正文"))
+        assertTrue(after.snapshotFile!!.endsWith(".md"))
+        val stages = stagesOf(item.id)
+        assertTrue(
+            "Jina 失败要显式记一条 DEGRADED，不能悄悄回落",
+            stages.contains(AttemptStage.FETCH_HTTP to AttemptStatus.DEGRADED),
+        )
+        assertTrue(stages.contains(AttemptStage.FETCH_HTTP to AttemptStatus.OK))
+        assertTrue(stages.contains(AttemptStage.SNAPSHOT to AttemptStatus.OK))
+        val markdown = snapshots.read(item.id, after.snapshotSha256, after.snapshotFile).getOrThrow()
+        assertTrue("本地 HTML 转出来的快照也应是 Markdown 标题", markdown.contains("# 拾光测试页"))
+    }
+
     private fun htmlResponse(body: String, contentType: String) =
         MockResponse()
             .setResponseCode(200)
@@ -599,6 +668,18 @@ class FetchPipelineTest {
     private companion object {
         /** 固定时钟的基准时刻（2026-12-23T11:03:20+08:00 左右）。测试里所有时间断言都以它为参照。 */
         const val CLOCK_BASE = 1_766_500_000_000L
+
+        /** Jina Reader 的纯文本响应样例。 */
+        val JINA_PAGE = """
+            Title: Jina 标题
+            URL Source: https://example.com/jina
+            Published Time: 2026-12-01T08:00:00Z
+
+            Markdown Content:
+            # 来自 Jina 的正文
+
+            第二段
+        """.trimIndent()
 
         /** 一个能被 readability 抽出正文的「正常网页」。 */
         val NORMAL_PAGE = """

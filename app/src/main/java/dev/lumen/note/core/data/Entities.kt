@@ -230,3 +230,72 @@ data class ItemGroupMemberEntity(
     val groupId: String,
     val joinedAt: Long,
 )
+
+// ------------------------------------------------ P11（1.1.0）：缓冲区 / 草稿 / 组锚点
+
+/**
+ * 剪切板缓冲区的一行（1.1.0，[[D-005]] §16.1）。
+ *
+ * **不进 `items`**：缓冲区不是资料库，也不进导出；用户显式点「存下」后才走
+ * `CaptureService` 成为正式条目。`diggest` 是原文指纹，历史行（PROMOTED/DIMISSED）
+ * 也留着只为了「同一段剪贴板不再反复冒出来」。
+ */
+@Entity(
+    tableName = "buffer_entries",
+    indices = [Index(value = ["state"]), Index(value = ["diggest"])],
+)
+data class BufferEntryEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val text: String,
+    val url: String? = null,
+    val sourceApp: String? = null,
+    val state: String,
+    val sensitive: Boolean,
+    val diggest: String,
+    val createdAt: Long,
+)
+
+/**
+ * 便签草稿（1.1.0，[[D-005]] §16.6）：用户没写完就被杀/没电时的兜底。
+ *
+ * `key` = 已有便签的 itemId，或新便签的固定键（见 `NEW_DRAFT_KEY`）。
+ * 正式保存成功后删行；不进时光流、不进导出、不进 LLM。
+ */
+@Entity(tableName = "note_drafts")
+data class NoteDraftEntity(
+    @PrimaryKey val draftKey: String,
+    val body: String,
+    val categoryId: String? = null,
+    val updatedAt: Long,
+)
+
+/**
+ * 关联组的「锚点」（1.1.0，[[D-005]] §16.4）：用户**第一个选定**的那篇文档。
+ *
+ * 用户拍板：「第一个文档，就是用户第一个选定的文档……比如说用户选定了 a，
+ * 后来再次选定了 b 或 c 或 d，那么 a 就长出来的比较多」。
+ * 用单独一张表而不是给 `item_groups` 加一列：本项目的 sqlite 方言没有 `ALTE TABLE`，
+ * 另建表也是更诚实的 1:1 关系（组解散/锚点条目硬删时由外键 CASCADE 带走）。
+ */
+@Entity(
+    tableName = "item_group_anchors",
+    foreignKeys = [
+        ForeignKey(
+            entity = ItemGroupEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["groupId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = ItemEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["itemId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class ItemGroupAnchorEntity(
+    @PrimaryKey val groupId: String,
+    val itemId: String,
+)

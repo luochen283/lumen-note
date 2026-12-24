@@ -1,0 +1,242 @@
+拾光（Shiguang）· P11 里程碑增量说明
+====================================
+
+里程碑：P11（1.1.0：缓冲区与划词/剪贴板 · 左→右返回手势 · 拖出删除兔子 · 组锚点与藤蔓/爬山虎 ·
+        玻璃门/黑板/颗粒/字号 · Jina Reader 回退本地 + Markdown 快照 · 便签草稿）
+日期：2026-12-24
+基线：P10 全量包（dist/shiguang-P10.zip，1.0.0）之后的一个全量快照；本包 = 当前全量源码 +
+      本 DELTA-NOTES。版本 1.1.0 / versionCode 3 / Room schema v4。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、
+        meta/milestones。
+
+零、这一轮用户说了什么（原话要点，按出现顺序）
+----------------------------------------------
+① 手势纠正：「左→右滑动打开侧边栏，不是挪到右边」；随后更正「左→右滑动，不是右左，口误」。
+② 缓冲区与敏感内容：「缓冲区内容并不进大模型。可以不读取敏感的，除非用户选择自己存……
+   做成注册制的，目前只收 Text 或者 web，链接也其实可以放进去。」
+③ 拖出删除：「就是进回收站」（软删，可恢复，不是硬删）。
+④ 开铃响应：「同时吧，或者是增加一个较短的时间间隔……0.3-0.5 秒左右，不是把人控制在那里
+   硬看动画播放完。」
+⑤ 同组藤蔓：「同组的时候临近。第一个文档的话，就是用户第一个选定的文档……a 就长出来的
+   比较多。」
+⑥ 字体打包：「可以打包一个就行……」（字体与授权未定，本轮没有打包字体文件）。
+⑦ 抓取回退：「做回退链吧，默认使用 jina，如果不行就走本地爬虫。快照改成 markdown 即可……」。
+⑧ 字体截图反馈（Markdown 预览 / 新便笺大标题是无衬线、小字有衬线）：「更大号字体并没有适配」。
+⑨ 另列：快速捕获长文（图 6）把「取消 / 存下」顶出屏幕；退出时（手滑 / 被杀 / 没电）数据安全；
+   「从某个特解变成通解，更有弹性、扩展性的写法」的硬编码审计；图片标签 图1 划词菜单
+   （ACTION_PROCESS_TEXT）……图7 字体。
+
+一、缓冲区、划词菜单、剪贴板：注册制，不进模型
+----------------------------------------------
+1. 新增 core/model/BufferModels.kt：BufferKind（TEXT / WEB）、BufferState、BufferEntry
+   （含 llmVisibel=false 与 80 字 preview）、BufferCaptureResult、BufferDetected、
+   BufferKindHandler(detectect)、BufferRepository、SensitiveDetector（强敏感词 / 16–19 位卡号 /
+   弱词 + `:`/`=`）、clipDigest（64 位、16 位十六进制摘要）。
+2. 新增 core/capture/BufferKinds.kt：WebBufferKind（priority 0）、TextBufferKind（priority 10，
+   纯文字与链接都收）、ClipboardReader / AndroidClipboardReader（平台 ClipboardManager，
+   不用 Compose 内部 AndroidClipboardManager）、ClipboardGrate（captureClipboard / captureRaw）。
+3. 新增 core/data/BufferRepositoryImpl.kt：addClipboard 先 SensitiveDetector.looksSensitive，
+   命中直接返回 SENSITIVE 不入库；否则在 db.withTransaction 内 countByDigest 去重
+   （返回 DUPLICATE）→ insert → pruneHistory。疑似密码/密钥不自动落库；用户手动「存下」
+   仍可显式存为便签。
+4. 新增 feature/buffer/BufferSheet.kt：0.9 屏高、上限 90% 的底部面板（防溢出）、可滚；
+   每条「网页/文字」+「· 来自 $app」+ 预览 +「丢掉 / 存下」；底部「全部清掉 / 全部存下」；
+   按 id 的 testTag（bufferPromoteTag / bufferDismissTag）供 UI 测试点击。
+5. 新增 core/auth/CaptureCaller.BUFFER / SELECTION 两个调用方；MainActivity 支持
+   ACTION_PROCESS_TEXT（text/plain）与 ACTION_SEND，onResume / 窗口有焦点时只读一次剪贴板
+   （不轮询）；onNewIntent 也接。AndroidManifest.xml 加第二个 intent-filter。
+6. 缓冲区数据不进 items、不进导出、不进 LLM；本轮模型尚未接入，只在类型与口径上承诺。
+
+二、左→右返回手势、选择态、拖出删除兔子
+----------------------------------------
+1. 新增 core/design/Gestures.kt：SwipeGesture.BACK；BACK_SWIPE_THRESHOLD_DP = 64f（按 dp 转 px，
+   不是固定 px）；isBackSwipe(totalDx, thresholdPx) 无默认阈值（测试必须显式给）；
+   Modifier.swipeRightTo(onSwipe) 用 detestHorizontalDragGestures，松手过阈值才触发。
+2. 全应用二级页统一 `.swipeRightTo { onBack() }`：ItemDetail、Boxes、RecycleBin、Settings、
+   Subscriptions、FeedSnapshot、NoteEditor（先 saveIfChanged 再 onDone）；
+   AxisScreen / SnapshotScreen 在外层 Box 包裹。
+3. 主页内容区左→右打开现有**左侧**玻璃门；ModalNavigationDrawer(gesturesEnabled=false)，
+   避免与内容区手势冲突；方向按用户更正是左→右。删除旧的 swipeLeftToSelect / isSelectSwipe；
+   选择态改顶栏「多选 / 完成」，点选顺序决定组锚点。
+4. 新增 feature/timeline/DeleteRabitOverlay.kt：16ms 帧循环；松手后兔子按
+   Motion.rabitPoseAt（RABIT_LEAP_MS=760）跳向树桩；16dp 贴边区 + 窗口外都算删除区。
+5. core/design/DragAndDrop.kt：DELETE_ZONE_KEY、isInDeleteZone(point, window, edgePx)、
+   windowBounds、deleteEdgePx=16f、onDelete、setWindowBounds/setDeleteHandler；命中测试盒子
+   落点优先于删除区；空白取消；TimelineViewModel.softDeleteToRecycle 走回收站软删。
+6. core/design/Motion.kt：Ease（clamp01 / quadIn/Out / cubicIn/Out / cubicInOut / outBack /
+   shin / cos01，使用 kotlin.math.roundToInt 等）；Motion 常量集中：BELL_SHAKE_MS=520、
+   MENU_OPEN_DELAY_MS=300、RABIT_LEAP_MS=760、LAMP_BRETH_PERIOD_MS=3800、BIRD_FLIGHT_MS=640、
+   DELETE_EDGE_DP=16f；纯函数供测试。
+7. 开铃改为短延迟：铃先摇 520ms，但 300ms 后即可开菜单（MENU_OPEN_DELAY_MS=300），不等整段
+   动画播完（回应用户第④点）。
+
+三、组锚点、同组藤蔓、爬山虎
+----------------------------
+1. 库 schema v4 新增 item_group_anchors 表（group_id 主键 → item_id，FK CASCADE）；
+   Daos.kt 加 ItemGroupRow(id, createdAt, anchorItemId)、observeGroupOf 联查锚点、
+   GroupMemberRow、锚点插入/删除/查最早成员查询；同步更新 buffer_entries / note_drafts 查询。
+2. GroupModels.kt：ItemGroup(anchorItemId?)、GroupVineInfo(groupId, memberCount, anchorItemId?)
+   带 isAnchor、vineLevel（2 人→1 档、3 人→2 档、4+ 人→3 档；锚点 +1 档，封顶 3）、
+   connectedToNextIds(order, groupOf)。ItemGroupRepository 加 observeGroupMap()。
+3. ItemGroupRepositoryImpl.kt：选中的第一个文档成为锚点；并组时已有锚点保留、没有才设；
+   离开成员时若离开的是锚点，顺位到最早 joinedAt 的成员；组解散时锚点随 CASCADE 清除；
+   v3→v4 迁移（MIGRATION_3_4）回填每组最早 joinedAt 的成员为锚点。
+4. 显示顺序紧邻的同组文档才连藤蔓（connectedToNextIds），不是组内任意两两相连；
+   时光轴、金门、条目卡片共用 core/design/VineArt.kt 新叶形（bostonIvyLeafPath /
+   drawBostonIvyLeaf / drawIvyNode / drawGroupIvyCoverage / drawIvyPeek）。
+5. core/design/ItemRow.kt：新增 groupVine、connectedToNext、connectedFromPrev 参数与覆盖层
+   Canvas，语义描述「同组藤蔓覆盖 N 档」「接上一张的藤蔓」「接下一张的藤蔓」；
+   LinkedVineStrip 高度下限 24dp + 语义「关联 N 篇」+ 可见文字。
+
+四、视觉：玻璃门、黑板、纸面颗粒、字体体系、Markdown
+--------------------------------------------------
+1. feature/menu/GlassDoorMenu.kt 重写：木纹门框、玻璃渐变与小格、踢脚板、反光、黄铜把手、
+   铰链、波士顿常春藤；门牌语义「门牌 拾光」+「拾光」/「Menu」；门项最小高 72dp；
+   整列可纵向滚动（字号放大不裁）。
+2. feature/timeline/DoorbellBar.kt 重写：白天铃 / 夜间灯（3.8s 呼吸）、访鸟（飞入 640ms、
+   停 8s、飞离 640ms，周期 300000ms、偏移 42000ms）；保留原有 testTag 与 contentDescription
+   （打开菜单 / 打开菜单（轴上有只鸟）/ 打开菜单（灯上停着乌鸦）/ 浅色·铃 / 深色·灯）。
+3. ui/theme/Theme.kt：Blackbord（黑板的莫兰迪深绿黑 0xFF2F3532）与 Chalk（粉笔米白
+   0xFFEFE9DC）；ShiguangTypography 补全 M3 15 个 style（标题 Serif、正文 Sans）。
+4. core/design/ShiguangMarkdown.kt：显式 markdownTypography h1=30/44、h2=26/38、h3=23/34、
+   h4=20/30、h5=18/27、h6=16/24，Serif、Normal 字重；解决「更大号标题没有适配」。
+   本轮**没有打包字体文件**（字体与授权未定，整套中文字体有体积问题）。
+5. 新增 core/design/PaperGrain.kt：paperGrain 用 drawWithCache + 缓存 ImageBitmap 做低透明
+   纸面颗粒（0.045，8dp 间距，seed 1101），不会每帧重算；grainHash 为纯函数。
+6. feature/timeline/QuickCaptureSheet.kt：输入框高度限制 120–200dp 可内部滚；加 IME 底部
+   padding；2000 字时「取消 / 存下」仍在屏内可点。新 testTag QUICK_CAPTURE_INPUT_TAG。
+7. feature/detail/SnapshotScreen.kt：SnapshotUiState(html?, markdown?, loading, error)；
+   按 SnapshotStore.formatOf 分流——Markdown 用 ShiguangMarkdown 滚动渲染（标题
+   「快照 · Markdown」），旧 HTML 仍走 SnapshotWebView。
+
+五、抓取回退链：Jina 默认 → 本地爬虫 → Markdown 快照
+--------------------------------------------------
+1. 新增 core/web/JinaFetcher.kt：JinaArticle(title, sourceUrl?, publishedTime?, markdown)；
+   parseJina(raw) 解析 `Title:` / `URL Source:` / `Markdown Content:` 头；
+   JinaFetcher(baseUrl 默认 https://r.jina.ai/，apiKey 参数可空)；
+   Outcome.Success / Failure（code、httpStatus、detail）。（本机直连失败，Clash 代理下可 200。）
+2. 新增 core/web/HtmlToMarkdown.kt：object HtmlToMarkdown.convert(contentHtml, baseUri)；
+   白名单清洗（跳过 script/style/iframe/表单/音视频等）；标题、列表、引用、栅栏代码、
+   表格、链接（仅 http/https/mailto/ftp，相对地址按 baseUri 解析）、图片 alt、强调；
+   折叠多余空行。
+3. core/web/FetchPipeline.kt：构造器加 jina: JinaFetcher? = null；run 先 tryJina：成功记
+   FETCH_HTTP OK（消息「Jina · HTTP n」），失败记 DEGRADED（「Jina 失败（CODE HTTP n），
+   回落本地」）再走 runLocal（可读性抽取 + HtmlToMarkdown.convert，记「HTTP n · 本地」）；
+   两条路径统一 finishSave 写快照。网页快照格式改 Markdown（.md）；订阅快照仍是 HTML。
+4. core/data/SnapshotStore.kt：SnapshotFormat(suffix) HTML(".html") / MARKDOWN(".md")；
+   write(itemId, html, maxBytes, format = HTML)；read(itemId, expectedSha256, fileName?) 无
+   fileName 时优先 .md → 再 .html；delete 两种后缀都清；formatOf、isValidSnapshotFileName、
+   count、usageBytes、prune 适配双后缀。
+5. AppContainer.kt：新增 bufferRepository、draftRepository、bufferKinds =
+   ModuleRegistry(listOf(WebBufferKind(), TextBufferKind()))、clipboardGrate、jinaFetcher；
+   fetchPipeline 注入 jinaFetcher。
+
+六、退出数据安全：便签草稿
+--------------------------
+1. 新增 core/model/DraftModels.kt：NoteDraft、DraftRepository、NEW_DRAFT_KEY = "\u0000new-note"、
+   draftKeyFor(itemId?)、RestoredEditor、pickEditorBody（只在草稿非空且比正式正文新时恢复）。
+2. 新增 core/data/DraftRepositoryImpl.kt；schema v4 新增 note_drafts 表。
+3. NoteEditorViewModel.kt：构造器加 drafts；draftLock = Mutex()；键入 updateBody 即 persistDraft；
+   恢复时提示「已恢复上次没写完的草稿」；save / saveIfChanged 成功后清草稿；离开编辑页
+   先 saveIfChanged 再 onDone（手滑返回也保存）。
+4. 口径限定：这是「尽量保」不是零丢失承诺；草稿不导出、不进缓冲区；草稿只在编辑过且
+   比正式正文新时恢复。
+
+七、库、版本、构建、硬编码审计
+------------------------------
+1. ShiguangDatabase.kt：version = 4；实体加 BufferEntryEntity / NoteDraftEntity /
+   ItemGroupAnchorEntity（表 buffer_entries / note_drafts / item_group_anchors）；
+   MIGRATION_3_4 建三表与索引、按最早 joinedAt 回填锚点；旧 MIGRATION 链保留。
+   app/schemas/.../4.json 为导出的 Room schema（未手改）。
+2. app/build.gradle.kts：versionCode = 3 / versionName = "1.1.0"；
+   ShiguangApp.APP_VERSION = "1.1.0"；scripts/build.ps1：$Version = '1.1.0'（保留 UTF-8 BOM
+   EF BB BF——edit 工具会去 BOM，已用 UTF8Encoding($true) 写回）。
+3. 硬编码审计（用户「从特解变通解、更有弹性」）：注册制 BufferKind / 手柄表、格式枚举
+   SnapshotFormat、组锚点表、Motion/Ease 常量集中、阈值按 dp、删除边区常量化、Jina baseUrl
+   与超时可注入；仍有意的常量/缺口列在 docs/04 §16.9（无通用底部面板、无字体、Jina 无
+   API key 开关、无预测性返回手势、无速度阈值等）。
+
+八、测试改动（20 套件 247 用例）
+------------------------------
+1. 新增 P11LayerTest（19 条）：Jina 头解析与缺标记、HtmlToMarkdown（标题/相对链接/列表/
+   表格/代码块/剥 script/javascript）、BufferKind 注册表 priority、SensitiveDetector
+   （强词/卡号/弱词+赋值）、clipDigest、BufferEntry 预览/llmVisibel、pickEditorBody、
+   vineLevel（含锚点 +1）、connectedToNextIds、isInDeleteZone（16dp 边）、拖拽结束焦点/落点
+   优先级、isBackSwipe（显式阈值）、铃/灯/兔/鸟/Ease/grainHash、CaptureAuth。
+2. 新增 P11DataTest（6 条）：缓冲区去重与历史、仓库层 SENSITIVE、草稿、ClipboardGrate
+   （假 ClipboardReader）、组锚点语义（首选定 / 并组保留 / 离开顺位 / 解散清理）、
+   v2→v4 迁移后老组锚点非空。
+3. 新增 P11UiTest（6 条）：BufferSheet 单条存下/丢掉（按 id testTag）、2000 字快速捕获
+   「存下」仍可见可提交、藤蔓语义 3 档/2 档、接上/接下藤蔓、无组行、空缓冲区。
+4. SnapshotStoreTest 由 15→17（Markdown 后缀读写、html+md 双删、.md.tmp 非法）；
+   FetchPipelineTest 由 22→24（Jina 成功不回落、Jina 失败记 DEGRADED 并回落本地；
+   原测试改断言 Markdown 输出与 XSS 剥离）；P9DataTest 迁移链改到 v4 并断言锚点；P9Layer /
+   P9Ui 改手势方向为左→右；CaptureLayerTest 假组仓库补 observeGroupMap；各层补草稿/
+   缓冲区构造依赖。
+5. 合计 247 用例 0 失败 0 错误 0 跳过：CaptureLayer 37 / CategoryLayer 12 / DataLayer 11 /
+   FetchPipeline 24 / FetchRetry 9 / P0Skeleton 5 / P5Layer 20 / P6Layer 28 / P6Ui 7 /
+   P7Layer 11 / P7Ui 4 / P8Ui 1 / P9Data 9 / P9Layer 8 / P9Ui 6 / SnapshotStore 17 /
+   UiRender 7 / P11Data 6 / P11Layer 19 / P11Ui 6。
+
+九、本轮证据（2026-12-24 本机实测）
+----------------------------------
+- 测试：:app:testDebugUnitTest --rerun --no-build-cache → 247 用例 0 失败 0 错误 0 跳过
+  （20 套件；XML 内部 timestamp 2026-12-24T08:49:35.169Z .. 08:49:59.339Z，即本地
+  16:49:35–16:49:59；文件落盘 16:50:00）。
+- 脚本：powershell -ExecutionPolicy Bypass -File scripts\build.ps1 → BUILD_SCRIPT_EXIT=0
+  （16:49 测试 → 16:50 出 debug → 16:53 出 release；dist/SHA256SUMS.txt 重写为四行，含旧
+  1.0.0 两包）。
+- debug APK：44,345,441 B（2026-12-24 16:50:17），sha256
+  fd8248029889f51dc4243e3ce012cdc6f324b34fb0fa00de3dcdfc9d2a2e3d5c
+- release APK（已签名）：4,307,573 B（2026-12-24 16:53:21），sha256
+  48a7f0ef1d68eccebcf0c465ed1249ac5d39ab356c8dfbde1c28e45c7787c9f4
+- 验签：apksigner verify --print-certs dist\shiguang-1.1.0-release.apk → EXIT=0，
+  Signer #1 certificate DN: CN=Shiguang Release, O=Shiguang, C=CN
+  certificate SHA-256: c53a6fd0c18250dc11a542869392bc0bb37222c1eedbd8cc1bd0b4758d9fd326
+  certificate SHA-1:   f3023cd2531aa9ca4a81adf3d4c6843fadcff0ae
+  （SHA-256 = keystore README 里的指纹；换 keystore 等于换了一个应用，1.0.0 装机用户无法
+  覆盖升级）。
+- release 包内容：解出 classes.dex 搜到 buffer_entries ×18、note_drafts ×7、
+  item_group_anchors ×9、r.jina.ai ×1（Kotlin 类名被 R8 混淆，不能靠 BufferSheet 等字符串
+  判断缺失）。
+- lint：:app:lintDebug --rerun-tasks → LINT_EXIT=0，0 errors / 4 warnings（全是依赖有新版本
+  提示：AndroidGradlePluginVersion ×1、NewerVersionAvailable ×3）。
+- 文档：README 更新到 1.1.0；docs/00 §0、docs/04 §16、docs/05 K55–K61、docs/DEVICE_TEST
+  60 项、docs/DEBUGGING 均更新；meta/catalog.json 更新后 python meta/tools/index_docs.py --all
+  刷新 6 条指纹并重渲染 docs/DOCS-INDEX.md（58 行），--refs 校验 13 条一致。
+- 打包方式：python meta/tools/pack_milestone.py --milestone P11；连续两次打包 sha256 相同，
+  --verify 三条链（排序 / SHA256SUMS / MANIFEST）通过。
+- 时序：最后一轮 app/src 依赖/测试改动在 16:49 跑完；16:50 出 debug；16:53 出 release；
+  之后只改文档、catalog、README、index 与本说明（不影响 APK）。
+
+十、本轮没有做的事（不要当成已做）
+--------------------------------
+1. 没有真机 / 模拟器：所有 UI、手势、删除区触边、动画帧率、系统划词菜单、剪贴板读取、
+   系统字号放大、TalkBack、Jina 真网络行为都只有纯函数 / Robolectric 语义 / MockWebServer
+   证据；**真机有效 60 项（1–20、24–30、32–64）全部未执行**。v3→v4 真机旧库升级未验。
+2. 没有做变异检验（新增的是功能与断言，不是给既有防线加短路；不冒充做过）。
+3. Android 10+ 后台读不到剪贴板、Android 12+ 每次读取有系统提示是平台限制；只在前台/有
+   焦点时读一次、不轮询（K55）。
+4. 没有打包字体（用户说可以打包一个，但字体/授权/体积未拍板）；Markdown 字号已按 sp 映射，
+   但未在真机看放大效果。
+5. Jina 没有 API key 设置 / 功能开关 / 网络超时提示；连接超时 8s 是已知限制；Jina 公共
+   服务限流与接口变化未承诺。
+6. 旧订阅快照仍是 HTML，未转 Markdown；旧网页快照 .html 兼容只读，不自动迁移。
+7. 缓冲区没有 LLM 接入（本轮明确不进模型；模型集成仍是后续主线）。
+8. 无通用底部面板组件（BufferSheet 是专用）；无预测性返回手势 / 速度阈值。
+9. GitHub 未推送：本地 commit 有，但上一轮 token 已失效，推送需用户提供新 token；按约定
+   token 不写进任何文件、不写进本包。
+10. dist/ 里旧 1.0.0 两包与 P5–P10 zip 未删；别当成本轮产物。
+
+十一、下一步
+--------------------------------
+1. 有设备：按 docs/DEVICE_TEST.md 做有效 60 项（1–20、24–30、32–64），先做第 64 项
+   （1.0.0 release → 1.1.0 release，验 v3→v4 升级），再做 50–59（划词 / 缓冲区 / Jina）。
+   把日期、设备、APK sha、通过/失败项、traceId 填回 §3，再回来改 docs/00「未验证」。
+2. 推送代码：本地 commit 后用新 token 推 main（不写进文件）；是否发 1.1.0 GitHub Release
+   由用户决定。
+3. 等用户拍板：打包哪种字体（授权/体积）；Jina 是否要 API key/开关/超时提示；是否把旧
+   订阅快照也转 Markdown。没拍板前不擅自改口径。
+4. 后续主线仍是 LLM 集成；缓冲区「不进模型」的类型承诺见 docs/04 §16.1。

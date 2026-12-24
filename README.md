@@ -4,13 +4,13 @@
 
 本地优先的 Android 收集器：便签 + 网页快照，单一入口「时光流」，盒子（分类）拖拽或列表归类，莫兰迪配色，无账号无云同步。
 
-**当前状态：1.0.0 已出包（P0–P10 已交付）。P10 = 关联文档从「边」改成「组」（结构上不可能成环）+ 详情页关联跳转不压栈 + 正式签名。212 用例 0 失败 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 45 项待有设备时执行——没有真机/模拟器，界面行为一律标「未验证」。**
+**当前状态：1.1.0 已出包（P0–P11 已交付）。P11 = 缓冲区（划词菜单 / 剪贴板，注册制只收 Text / web）、左→右返回手势、拖出删除兔子、组锚点与爬山虎、门 / 黑板 / 纸面颗粒 / 字号、Jina Reader 回退本地 + Markdown 快照、草稿。247 用例 0 失败 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 60 项待有设备时执行——没有真机/模拟器，界面行为一律标「未验证」。**
 
 主交付物：
 
-- `dist/shiguang-1.0.0-release.apk`——**已签名，正式包**，4,225,601 B / `bae1334ab00843312c93d529ff2497110927ede214d0491285e3304dd0dbac8b`
-- `dist/shiguang-1.0.0-debug.apk`——抓日志用，43,583,850 B / `eefa9c99882269b8ca5494df6eff762bc80f0664c030571f25065fbcb04fda0e`
-- `dist/shiguang-P10.zip`——源码 + APK + 清单，字节可复现
+- `dist/shiguang-1.1.0-release.apk`——**已签名，正式包**，4,307,573 B / `48a7f0ef1d68eccebcf0c465ed1249ac5d39ab356c8dfbde1c28e45c7787c9f4`
+- `dist/shiguang-1.1.0-debug.apk`——抓日志用，44,345,441 B / `fd8248029889f51dc4243e3ce012cdc6f324b34fb0fa00de3dcdfc9d2a2e3d5c`
+- `dist/shiguang-P11.zip`——源码 + APK + 清单，字节可复现
 
 > 签名 keystore 在工程外 `..\shiguang-signing\shiguang-release.jks`（口令只在同目录 `signing.properties`，**不进 git**）。证书 SHA-256 = `C5:3A:6F:D0:…:D3:26`；**换 keystore 等于换了一个应用**，0.1.0 装机用户将无法覆盖升级。
 

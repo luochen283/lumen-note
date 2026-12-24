@@ -9,6 +9,18 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
+ * 快照落盘格式（1.1.0）。
+ *
+ * 1.0.0 只存 HTML（`.html`）；1.1.0 起普通网页走 Markdown（`.md`）：
+ * 用户原话「快照改成 markdown 即可，因为本来你也抓不到什么图片东西，都是在用 js 渲染」。
+ * 旧条目仍按 `.html` 读，靠 `items.snapshotFile` 里的文件名判格式，**不做全量迁移**。
+ */
+enum class SnapshotFormat(val suffix: String) {
+    HTML(".html"),
+    MARKDOWN(".md"),
+}
+
+/**
  * 快照文件的唯一读写口（[[D-005]] §3.7 / §5.4 / §7.2）。
  *
  * 安全与一致性要求，逐条对应实现：
@@ -43,7 +55,12 @@ class SnapshotStore(private val dir: File) {
      * [maxBytes] 默认是 [MAX_SNAPSHOT_BYTES]（4 MiB）；P7 起可由设置里的「单快照上限」传下来。
      * 传进来的值由调用方（`FetchPipeline`）从 `SnapshotLimits` 取。
      */
-    fun write(itemId: String, html: String, maxBytes: Long = MAX_SNAPSHOT_BYTES): Result<Ref> {
+    fun write(
+        itemId: String,
+        html: String,
+        maxBytes: Long = MAX_SNAPSHOT_BYTES,
+        format: SnapshotFormat = SnapshotFormat.HTML,
+    ): Result<Ref> {
         if (!isValidItemId(itemId)) {
             return Result.failure(IllegalArgumentException("itemId 非法，拒绝拼路径：$itemId"))
         }
@@ -54,7 +71,7 @@ class SnapshotStore(private val dir: File) {
             )
         }
 
-        val fileName = fileNameOf(itemId)
+        val fileName = fileNameOf(itemId, format)
         val target = File(root(), fileName)
         val temp = File(root(), "$fileName.tmp")
 
@@ -84,11 +101,26 @@ class SnapshotStore(private val dir: File) {
      * [expectedSha256] 非空时校验内容；不符视为损坏并失败——静默返回坏内容比报错更糟，
      * 因为 UI 会把它当成正常页面展示（[[D-005]] §7.2）。
      */
-    fun read(itemId: String, expectedSha256: String?): Result<String> {
+    fun read(itemId: String, expectedSha256: String?, fileName: String? = null): Result<String> {
         if (!isValidItemId(itemId)) {
             return Result.failure(IllegalArgumentException("itemId 非法：$itemId"))
         }
-        val file = File(root(), fileNameOf(itemId))
+        // 没给文件名时按「新格式优先」找现存文件：1.0.0 的 `.html` 与 1.1.0 的 `.md`
+        // 都还在盘上，调用方（如订阅快照）不必知道该条当初存成哪种。两者都不存在时按
+        // `.html` 报错，保持旧提示（「快照不存在：<id>.html」）。
+        val name = fileName?.takeIf { it.isNotBlank() } ?: run {
+            val markdown = fileNameOf(itemId, SnapshotFormat.MARKDOWN)
+            val html = fileNameOf(itemId, SnapshotFormat.HTML)
+            when {
+                File(root(), markdown).isFile -> markdown
+                File(root(), html).isFile -> html
+                else -> html
+            }
+        }
+        if (!isValidSnapshotFileName(name) || itemIdOf(name) != itemId) {
+            return Result.failure(IllegalArgumentException("快照文件名非法：$name"))
+        }
+        val file = File(root(), name)
         if (!file.isFile) {
             return Result.failure(java.io.FileNotFoundException("快照不存在：${file.name}"))
         }
@@ -103,9 +135,16 @@ class SnapshotStore(private val dir: File) {
         }
     }
 
+    /** 删除该条目的全部格式快照（旧 `.html` 与新 `.md` 都会清掉）。 */
     fun delete(itemId: String): Boolean {
         if (!isValidItemId(itemId)) return false
-        return runCatching { File(root(), fileNameOf(itemId)).delete() }.getOrDefault(false)
+        var deleted = false
+        for (format in SnapshotFormat.entries) {
+            val ok = runCatching { File(root(), fileNameOf(itemId, format)).delete() }
+                .getOrDefault(false)
+            if (ok) deleted = true
+        }
+        return deleted
     }
 
     /** 当前快照总字节数。设置页「存储用量」用它。 */
@@ -147,12 +186,16 @@ class SnapshotStore(private val dir: File) {
 
     private fun listSnapshotFiles(): List<File> =
         dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(SUFFIX) && !it.name.endsWith(".tmp") }
+            ?.filter { it.isFile && isValidSnapshotFileName(it.name) }
             .orEmpty()
 
-    private fun fileNameOf(itemId: String): String = itemId + SUFFIX
+    private fun fileNameOf(itemId: String, format: SnapshotFormat): String = itemId + format.suffix
 
-    private fun itemIdOf(fileName: String): String = fileName.removeSuffix(SUFFIX)
+    private fun itemIdOf(fileName: String): String {
+        val format = SnapshotFormat.entries.firstOrNull { fileName.endsWith(it.suffix) }
+            ?: return fileName
+        return fileName.removeSuffix(format.suffix)
+    }
 
     private fun moveReplacing(source: File, target: File) {
         try {
@@ -183,8 +226,6 @@ class SnapshotStore(private val dir: File) {
         /** 快照总量配额 200 MiB（[[D-005]] §3.7）。 */
         const val QUOTA_BYTES = 200L * 1024 * 1024
 
-        private const val SUFFIX = ".html"
-
         /**
          * itemId 形状校验：36 位标准 UUID（8-4-4-4-12，小写十六进制 + 连字符）。
          *
@@ -198,6 +239,17 @@ class SnapshotStore(private val dir: File) {
         )
 
         fun isValidItemId(itemId: String): Boolean = UUID_RE.matches(itemId)
+
+        /** 快照文件名白名单：`<uuid>.html` 或 `<uuid>.md`（`.tmp` 中间文件不算）。 */
+        fun isValidSnapshotFileName(name: String): Boolean {
+            if (name.endsWith(".tmp")) return false
+            val format = SnapshotFormat.entries.firstOrNull { name.endsWith(it.suffix) } ?: return false
+            return isValidItemId(name.removeSuffix(format.suffix))
+        }
+
+        /** 由 `items.snapshotFile` 判格式；空/未知返回 null（老默认按 HTML 处理）。 */
+        fun formatOf(fileName: String?): SnapshotFormat? =
+            SnapshotFormat.entries.firstOrNull { fileName?.endsWith(it.suffix) == true }
 
         private fun ByteArray.toHex(): String {
             val hex = "0123456789abcdef"
