@@ -10,7 +10,7 @@
 
 - `dist/shiguang-1.3.0-release.apk`——**已签名，正式包**，11,911,738 B / `e1352e1eaf52f32de46de62578ffae4bfb6bf947f3f268397dc64d3e3080bc62`
 - `dist/shiguang-1.3.0-debug.apk`——抓日志用，51,654,735 B / `2ecf5c43109e916f20a96a5c7ddb4fb8ddf161090bccd2ba122838be9487d319`
-- `dist/shiguang-P13.zip`——由 lead 在文档完成后打包；源码 + APK + 清单，包 sha/字节以文件自身为准（本文件在包内，不写死）
+- `dist/shiguang-P13.zip`——源码 + APK + 清单（已打包、verify 通过；包 sha/字节以文件自身为准，本文件在包内，不写死）
 - `dist/SHA256SUMS.txt`——8 行（1.3.0 两包 + 旧 1.2.0/1.1.0/1.0.0 六包）
 
 > 签名 keystore 在工程外 `..\shiguang-signing\shiguang-release.jks`（口令只在同目录 `signing.properties`，**不进 git**）。证书 SHA-256 = `C5:3A:6F:D0:…:D3:26`；**换 keystore 等于换了一个应用**，0.1.0 装机用户将无法覆盖升级。

@@ -144,8 +144,8 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 107370,
-      "sha256_12": "32e850bfa727",
+      "bytes": 107401,
+      "sha256_12": "7474292ae594",
       "updated": "2026-12-24"
     },
     {
@@ -200,8 +200,8 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 123500,
-      "sha256_12": "3ca11ed885d5",
+      "bytes": 123495,
+      "sha256_12": "073e8458966f",
       "updated": "2026-12-24"
     },
     {
@@ -258,8 +258,8 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 3235,
-      "sha256_12": "edf1efea46be",
+      "bytes": 3227,
+      "sha256_12": "978765ef1860",
       "updated": "2026-12-24"
     },
     {
