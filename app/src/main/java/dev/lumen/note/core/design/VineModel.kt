@@ -42,10 +42,12 @@ data class VineBucketUi(
     val bucket: VineBucket,
     val expanded: Boolean,
 ) {
-    val visibleItems: List<Item> get() = bucket.items.take(VineLayout.visibleCount(bucket, expanded))
+    // P14：原为 getter —— 每次重组读一次就 `bucket.items.take(...)` 新建一个 List，还会重复算
+    // `hidden`；现在在构造时算一次（bucket 不变，expanded 变了会 copy 出新的 Ui）。
+    val visibleItems: List<Item> = bucket.items.take(VineLayout.visibleCount(bucket, expanded))
 
     /** 折叠后还剩几条没露面。0 表示不用画「展开」。 */
-    val hidden: Int get() = VineLayout.hiddenCount(bucket, expanded)
+    val hidden: Int = VineLayout.hiddenCount(bucket, expanded)
 }
 
 /** 抽屉里整块时间轴的状态。 */

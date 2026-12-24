@@ -29,12 +29,14 @@ import dev.lumen.note.core.design.BirdSprite
 import dev.lumen.note.core.design.BirdVisit
 import dev.lumen.note.core.design.CrowSprite
 import dev.lumen.note.core.design.DAY_BELL_ARM_Y
+import dev.lumen.note.core.design.DAY_BELL_PERCH_X
 import dev.lumen.note.core.design.Ease
 import dev.lumen.note.core.design.Motion
 import dev.lumen.note.core.design.NIGHT_LANTERN_CX
 import dev.lumen.note.core.design.NIGHT_LANTERN_ROOF_Y
 import dev.lumen.note.core.design.drawHangingBell
 import dev.lumen.note.core.design.drawWallLantern
+import dev.lumen.note.core.design.isolatedDrawLayer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -54,7 +56,8 @@ internal const val VISIT_BIRD_WIDTH_DP = 30f
  *
  * 用户第二轮反馈：「这里需要放到左边绿色框框住的地方。只露一个轴和铃铛就行」。
  * P9 起深色模式换成西式挂灯 + 乌鸦。1.1.1 按参考图的元素表把两套造型补完整：
- * - 浅色：老式门铃——右墙铁座 + 卷曲托架 + 吊挂 + 钟形黄铜铃 + 下坠串珠拉绳；
+ * - 浅色：老式门铃——墙座 + 卷曲托架 + 吊挂 + 钟形黄铜铃 + 下坠串珠拉绳（P14 起整只
+ *   左右镜像：墙座在左、托架朝右、铃在右）；
  * - 深色：西式壁灯——左墙托板 + 鹅颈卷臂 + 吊环 + 六角灯顶盖 + 上宽下窄三格玻璃罩 +
  *   底座弧托与尖坠 + 暖黄径向灯光（夜间背景上明显可见）。
  *
@@ -120,6 +123,9 @@ fun DoorbellBell(
     Box(
         modifier = modifier
             .size(width = 64.dp, height = 52.dp)
+            // P14：灯呼吸（60ms）/时钟 tick（1s）/摇铃（30ms）的 invalidateDraw 只重录这个小层，
+            // 不再冒到整屏根 layer（否则每次 tick 都会全屏重录、重跑所有可见藤蔓）。
+            .isolatedDrawLayer()
             .testTag(DOORBELL_BELL_TAG)
             .semantics {
                 contentDescription = if (perched) "打开菜单（$visitorDesc）" else "打开菜单"
@@ -183,7 +189,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVisitBird(
     val perchX = if (dark) {
         w * NIGHT_LANTERN_CX - dstW / 2f
     } else {
-        w * 0.660f - dstW / 2f
+        // P14：浅色门铃（drawHangingBell）整只左右镜像了，鸟的停点也跟着镜像到 0.34w。
+        w * DAY_BELL_PERCH_X - dstW / 2f
     }
     val perchY = rodY - dstH + 1.dp.toPx()
     val offX = -dstW * 0.35f

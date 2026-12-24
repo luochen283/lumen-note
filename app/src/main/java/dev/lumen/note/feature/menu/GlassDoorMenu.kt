@@ -36,13 +36,20 @@ import androidx.compose.ui.unit.sp
 import dev.lumen.note.core.design.doorBackdrop
 import dev.lumen.note.core.design.doorInk
 import dev.lumen.note.core.design.drawHangingPlaque
+import dev.lumen.note.core.design.isolatedDrawLayer
 import dev.lumen.note.ui.theme.ShiguangColors
+import dev.lumen.note.ui.theme.ShiguangFonts
 
 /** 左侧玻璃门菜单的 testTag。 */
 const val GLASS_DOOR_MENU_TAG = "glass-door-menu"
 
 /** 每个门牌入口各自的 testTag：`door-entry-时光轴` 等。 */
 fun doorEntryTag(label: String): String = "door-entry-$label"
+
+/** P14：门牌（收窄后的 56dp 小黑板）与它的两个字号——`P14LayerTest` 守住口径。 */
+internal const val DOOR_PLAQUE_MIN_HEIGHT_DP = 56
+internal const val DOOR_PLAQUE_TITLE_SP = 16f
+internal const val DOOR_PLAQUE_MENU_SP = 10f
 
 /**
  * 左侧半屏「玻璃门」二级菜单（P7；按参考图做的视觉还原）。
@@ -52,7 +59,7 @@ fun doorEntryTag(label: String): String = "door-entry-$label"
  *   木纹/旧漆高光；浅色奶油/灰木、深色深木 + 玻璃透暖黄光）；
  * - 右上沿门头爬到右门梃的波士顿常春藤（卷须 + 成簇五裂叶，叶片带叶柄接回主藤）；
  * - 门中央直接贴一块收窄的小黑板门牌：「拾光」+ 很小的「Menu」（P13：去吊绳/挂钉、
- *   用打包的 LXGW WenKai 手写体、字号收小）；
+ *   字号收小；P14：字改 ShiguangFonts.Hand 手写体（Ma Shan Zheng））；
  * - 四块吊挂黑板入口保留「时光轴 / 订阅 / 盒子 / 设置」，高度自适应、整列纵向滚动。
  *
  * 状态栏遮挡：抽屉由 TimelinesScreen 的 `ModalDrawerSheet(windowInsets = WindowInsets(0))` 给出，
@@ -84,7 +91,7 @@ fun GlassDoorMenu(
     Box(modifier = modifier.fillMaxSize().testTag(GLASS_DOOR_MENU_TAG)) {
         // 同色板重组（抽屉动画帧、滚动引起的重组）复用同一个门背景 modifier，不重烘位图；
         // dark 翻转时 key 组重建 + ink 按值变化，一起保证门背景换成新主题。
-        val backdrop = remember(ink) { Modifier.matchParentSize().doorBackdrop(ink) }
+        val backdrop = remember(ink) { Modifier.matchParentSize().isolatedDrawLayer().doorBackdrop(ink) }
         key(dark) {
             Canvas(modifier = backdrop) {
                 // 整扇门（木框/玻璃/爬山虎）已烘进 doorBackdrop 的位图缓存；这里不再逐帧画路径。
@@ -125,9 +132,10 @@ fun GlassDoorMenu(
  * 门中央的小黑板门牌（P13 用户原话：「保留一个小黑板（收窄一些黑板的高，使用较小的字体）
  * 使用手写体直接写在门上即可」）：「拾光」+ 很小的 Menu。
  *
- * 语义保留 contentDescription = "门牌 拾光"（P7/P8 测试口径），字走主题的
- * [MaterialTheme.typography] 标题族（打包的 LXGW WenKai 手写楷体）；高度从 80dp 收到 56dp，
- * 主字 titleMedium 缩到 16sp，Menu 10sp。门牌底板（drawHangingPlaque）不再画吊绳/挂钉。
+ * 语义保留 contentDescription = "门牌 拾光"（P7/P8 测试口径）；P14 起主字「拾光」用门牌
+ * 专用的 [ShiguangFonts.Hand] 手写体（Ma Shan Zheng，1.3.0 的 WenKai 不被认作手写体；
+ * 拉丁小字 Menu 仍用 WenKai，Ma Shan Zheng 的拉丁字形太草）；
+ * 高度从 80dp 收到 56dp，主字 16sp，Menu 10sp。门牌底板（drawHangingPlaque）不再画吊绳/挂钉。
  */
 @Composable
 private fun DoorPlaque() {
@@ -136,11 +144,11 @@ private fun DoorPlaque() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = DOOR_PLAQUE_MIN_HEIGHT_DP.dp)
             .semantics { contentDescription = "门牌 拾光" },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
+        Canvas(modifier = Modifier.matchParentSize().isolatedDrawLayer()) {
             drawHangingPlaque(ink)
         }
         Column(
@@ -149,17 +157,24 @@ private fun DoorPlaque() {
         ) {
             Text(
                 text = "拾光",
-                // titleMedium 是标题族（LXGW WenKai 手写体）；缩到 16sp、行高压到 21sp，
-                // 让收窄后的小黑板里两行字不顶框。
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 21.sp),
+                // P14：门牌字改手写体 ShiguangFonts.Hand（Ma Shan Zheng，用户「未换为手写字体」）。
+                // 字号沿用 1.3.0 的 16sp / 21sp 行高（收窄后的黑板不顶框）。
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = ShiguangFonts.Hand,
+                    fontSize = DOOR_PLAQUE_TITLE_SP.sp,
+                    lineHeight = 21.sp,
+                ),
                 color = ShiguangColors.Chalk,
                 letterSpacing = 2.sp,
             )
             Text(
                 text = "Menu",
-                // 门牌上的小字也用打包的手写体（titleSmall 属标题族）；labelSmall 是正文无衬线，
-                // 放在门牌上会和「拾光」像两套字体。
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                // 「Menu」是拉丁字母：Ma Shan Zheng 的拉丁字形在 10sp 下太草、难读，所以小字
+                // 仍用标题族 WenKai（中文主体「拾光」才是用户要的「手写体」）。
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = DOOR_PLAQUE_MENU_SP.sp,
+                    lineHeight = 12.sp,
+                ),
                 color = ShiguangColors.Chalk.copy(alpha = 0.72f),
                 letterSpacing = 2.5.sp,
             )
@@ -188,7 +203,7 @@ private fun DoorEntry(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
+        Canvas(modifier = Modifier.matchParentSize().isolatedDrawLayer()) {
             val w = size.width
             val h = size.height
             val u = 1.dp.toPx()

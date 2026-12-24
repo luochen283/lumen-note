@@ -1,0 +1,112 @@
+拾光（Shiguang）· P14 里程碑增量说明
+====================================
+
+里程碑：P14（1.4.0：性能 graphicsLayer 层隔离 + 微优化 · 门铃左右镜像 · 门牌手写体 ·
+        下方小黑板去除）
+日期：2026-12-24
+基线：P13 全量包（dist/shiguang-P13.zip，1.3.0）之后的一个全量快照；本包 = 当前全量源码 +
+      本 DELTA-NOTES。版本 1.4.0 / versionCode 6 / Room schema v4（无库表变化、无新迁移）。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、
+        meta/milestones。
+证据边界：本轮用户第十轮真机反馈来自其自己安装的 **1.3.0**；**开发机侧仍没有真机/模拟器，
+        修复后的 1.4.0 尚未真机验证**。所有 UI、字体、帧率与观感仍是 Robolectric 语义 +
+        JVM 纯函数 + 构建验证；不要说「已真机验证」。
+        **没有运行 profiler / 没有真机帧率测量。**
+
+零、这一轮用户说了什么（第十轮反馈，来自其 1.3.0；附两图）
+------------------------------------------------------
+1. 「1：仍旧卡顿，建议广泛排查相关代码逻辑 一个线索，相关关联同屏文档元素越多，帧率越少」
+2. 「2：铃铛还是没反过来，朝左啊」
+3. 「3：原要求为[4：门牌有问题（图三洋红色黑板，拾光那个），保留一个小黑板（收窄一些黑板的高，
+   使用较小的字体）使用手写体直接写在门上即可，把手有问题（图三蓝色方框内），门内圆形布光有
+   问题（图三薄荷绿方框内），不真实] 未完全去除下方小黑板，未换为手写字体」
+
+附图：IMG20261224223217.jpg（门铃特写，图 1）/ Screenshot_20261224_222930.jpg（抽屉门，图 2）。
+（已复制到 P14-feedback/。）
+
+一、性能：同屏文档元素越多，帧率越少 → 没有 layer 边界的全屏 draw 重录
+------------------------------------------------------------------
+1. 根因（代码级，无 profiler）：
+   - Compose 的 `DrawModifierNode.invalidateDraw()` → `NodeCoordinator.invalidateLayer()`：
+     如果节点链上没有 `graphicsLayer` 边界，就一路冒到根 layer；根 layer 的 display list
+     整张失效，下次 `dispatchDraw` 把整棵树重走，**每个非 layer 节点的 draw lambda 全部重跑**
+     （Compose 没有「每节点一份 retained display list」）。
+   - 1.3.0 全屏没有任何 `graphicsLayer`。高频 tick：深色灯呼吸 60ms（16.7Hz，常驻）＞
+     门铃时钟空闲 1s / 飞行 40ms；点铃 30ms（520ms）；兔子 16ms（1.64s）。
+   - 每个可见 ItemRow 的藤蔓 Canvas 的 draw lambda 因此被反复重跑：
+     `drawGroupIvyCoverage` 档 3 = 27 叶 × 每叶 5 个 Path（body/cast/shade/sheen/petiole）
+     ≈ 135 Path、~15 个 draw 调用/叶（共 ~405 calls/卡）。同屏 N 张卡 = 每次 tick O(N)，
+     与用户线索「同屏文档元素越多，帧率越少」完全对上。
+2. 修复（`core/design/DrawLayer.kt`，新增）：
+   - `private val IsolatedDrawLayer: Modifier = Modifier.graphicsLayer { }`（无参块、不读 state，
+     常量实例可 `then` 复用）；`fun Modifier.isolatedDrawLayer() = this.then(IsolatedDrawLayer)`。
+   - 挂到：`DoorbellBell` 外层 Box（tick 源，64×52dp 小层）、`ItemRow` 藤蔓覆盖 Canvas、
+     `LinkedVineStrip` Canvas、`AxisScreen` 的 `IvyBackdrop` / `VineBucketRow` drawBehind /
+     节点标签 drawBehind、`DeleteRabitOverlay` Canvas、`GlassDoorMenu` 的 backdrop/DoorPlaque/
+     DoorEntry 三个 Canvas。
+   - 效果（估算，非测量）：深色静置 60ms tick 从「全屏 N 卡重录」→「1 个 64×52dp 小层」；
+     每次 tick 的 draw 调用约 −99%，收益随同屏卡数线性放大；其它源头（滚动/uiState 发射）
+     也因各层边界变成 replay 而不重跑 lambda。
+3. 同时修的四条 O(n) 小项（都是审计里发现、行为不变）：
+   - TimelineList：`item.id in selectedIds`（List→O(K)）改 `remember(selectedIds){ toHashSet() }`；
+   - BoxChipRow：`state.boxes.sumOf{ it.count }` 从 item lambda 提出来 `remember`；
+   - ItemRow：`previewOf(item)` 按 item `remember`（不再每次重组 lineSequence 全文）；
+   - VineModel.VineBucketUi：`visibleItems`/`hidden` 从 getter 改成构造时 val。
+4. 没做（记进 docs/05 K82，候选）：`buildIvyCoverage`/每叶 Path 的几何缓存（Modifier.Node 或
+   drawWithCache 的 lambda-identity 坑）、把档 3 的 27 叶降回 17/9、`TimeFormat.groupByDay` 的
+   per-emission 全表重分组、`Modifier.composed` 改 Node。**没有减叶/层。**
+5. 证据边界：没有 profiler / 真机帧率；全为代码级失效范围 + 调用次数估算。**不宣称已修好。**
+
+二、门铃左右镜像（回应第 2 条）
+------------------------------
+1. `drawHangingBell` 整段包 `scale(scaleX = -1f, scaleY = 1f, pivot = Offset(w/2, h/2))`：
+   墙座到左、托架朝右伸、铃在墙座右边（用户「还是没反过来，朝左啊」）。
+   下面所有几何/注释仍按镜像前坐标写（墙座原在右）；绘制后左右对调。
+2. 小鸟停点跟着镜像：`DAY_BELL_PERCH_X = 0.34f`（原 `w*0.660f`，1−0.66=0.34），
+   `DoorbellBar.drawVisitBird` 的浅色分支改用它；其余停点/飞入飞离轨迹未改。
+3. P14LayerTest 断言 0.34 且与旧 0.66 成镜像。没有真机观感验证。
+
+三、门牌：手写体（回应第 3 条）
+------------------------------
+1. 1.3.0 的 16sp「拾光」仍是 LXGW WenKai 标题族（印刷楷体），用户不认作手写体。
+2. 新增 `ShiguangFonts.Hand = FontFamily(Font(R.font.ma_shan_zheng_regular, Normal))`
+   （Ma Shan Zheng，马善政毛笔楷书，SIL OFL 1.1），文件
+   `res/font/ma_shan_zheng_regular.ttf` 5,857,936 B；授权
+   `assets/fonts/ofl-mashanzheng.txt` 4,397 B。
+3. 只给门牌主字「拾光」用（`GlassDoorMenu.DoorPlaque`，16sp）；「Menu」仍是 WenKai 标题族
+   （Ma Shan Zheng 的拉丁字形 10sp 太草、读不出）；四块入口黑板/标题/正文不动。
+   字号/门牌 56dp 不变（`DOOR_PLAQUE_MIN_HEIGHT_DP=56`、`DOOR_PLAQUE_TITLE_SP=16f`、
+   `DOOR_PLAQUE_MENU_SP=10f`，P14LayerTest 守住）。
+4. 没有真机字体观感验证。新增字体使 APK 约 +3.8 MB（debug 51.65→55.48 MB）。
+
+四、下方小黑板（回应第 3 条后半）
+--------------------------------
+1. 1.3.0「门牌」只改了上方 56dp 的拾光小黑板；门最下方那块「下裙板内凹板」仍是
+   `ink.shad` 的 42% 实心深块 + 横木纹，深色主题下读起来像一块大黑板 -> 用户说「未完全去除
+   下方小黑板」。
+2. 落点（DoorArt.drawConservatoryDoor 的下木裙板）：内凹板填充 `ink.shad` 0.42 →
+   `DOOR_LOWER_PANEL_SHADE_ALPHA = 0.16f`，与门同木色浅凹板；内描边 0.34→0.50、斜角
+   暗线加 alpha 0.30、亮线 0.55；横木纹保留。下部看起来是普通木裙板，不是黑板。
+3. P14LayerTest 断言 0.16 且 ≤0.2（防回 0.42）。**「下方小黑板」= 下裙板内凹板的推断**；
+   若用户另指他处，此条需再核（见 docs/05 K80）。
+
+五、测试、构建与证据
+--------------------
+- 新增 `app/src/test/java/dev/lumen/note/P14LayerTest.kt` 4 条：门铃镜像停点 0.34/0.66；
+  门牌手写体资源 + 独立字族（非 Display）；门牌 56dp/16/10 口径；下裙板阴影 alpha 0.16。
+- 全量：**260 用例 / 0 失败 / 0 错误 / 0 跳过，23 套件**（P13 是 256/22，多 1 套 4 条）。
+  XML 内部 timestamp 见 docs/00 §0 与 docs/04 §19.7。
+- lint 0 errors / 4 warnings（同 P13：AndroidGradlePluginVersion ×1 + NewerVersionAvailable ×3）。
+- 版本 1.4.0 / versionCode 6；schema v4 未变；aapt2 badging 待读（build 后填 docs/04）。
+- 仍没有真机；没有 profiler；没有变异检验。
+
+六、文件清单
+------------
+新增：core/design/DrawLayer.kt；res/font/ma_shan_zheng_regular.ttf；
+      assets/fonts/ofl-mashanzheng.txt；P14LayerTest.kt；meta/milestones/P14-DELTA-NOTES.txt。
+改：  DoorArt.kt（镜像/下裙板/常量）、DoorbellBar.kt（停点/层）、ItemRow.kt（层/remember）、
+      AxisScreen.kt（层）、DeleteRabitOverlay.kt（层）、GlassDoorMenu.kt（手写体/层/常量）、
+      Fonts.kt（Hand）、TimelineScreen.kt（selectedSet/allCount）、VineModel.kt（val）、
+      app/build.gradle.kts、ShiguangApp.kt、scripts/build.ps1（1.4.0/6）、docs、catalog。

@@ -70,7 +70,7 @@ class ShiguangApp : Application() {
 
     companion object {
         const val TAG = "Shiguang"
-        const val APP_VERSION = "1.3.0"
+        const val APP_VERSION = "1.4.0"
 
         /** 安全读取容器；未初始化时返回 null，调用方自行决定怎么提示。 */
         fun containerOrNull(app: Application): AppContainer? =

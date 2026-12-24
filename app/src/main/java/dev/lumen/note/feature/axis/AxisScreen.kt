@@ -53,6 +53,7 @@ import dev.lumen.note.core.design.drawBostonIvyLeaf
 import dev.lumen.note.core.design.drawIvyNode
 import dev.lumen.note.core.design.drawIvyTendril
 import dev.lumen.note.core.design.drawIvyTimelineVine
+import dev.lumen.note.core.design.isolatedDrawLayer
 import dev.lumen.note.core.design.paperGrain
 import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.Item
@@ -293,7 +294,7 @@ private fun IvyBackdrop() {
     val shade = scheme.scrim.copy(alpha = 0.10f)
     val highlight = scheme.secondary.copy(alpha = 0.18f)
     val tendril = scheme.outline.copy(alpha = 0.17f)
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(modifier = Modifier.fillMaxSize().isolatedDrawLayer()) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
@@ -444,6 +445,8 @@ private fun VineBucketRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            // P14：整段藤蔓（每段 2~8 片叶的多层 Path）单独成层——滚动/任何 tick 不再重录。
+            .isolatedDrawLayer()
             .drawBehind {
                 val cx = size.width / 2f
                 drawIvyTimelineVine(
@@ -471,6 +474,7 @@ private fun VineBucketRow(
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
+                        .isolatedDrawLayer()
                         .drawBehind {
                             drawIvyNode(
                                 center = Offset(size.width / 2f, size.height / 2f),

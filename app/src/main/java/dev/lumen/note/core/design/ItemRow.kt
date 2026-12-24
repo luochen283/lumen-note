@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -108,7 +109,8 @@ fun ItemRow(
                     Timestamp(item.createdAt, Modifier.padding(start = 12.dp))
                 }
 
-                val preview = previewOf(item)
+                // P14：每条正文的 lineSequence 摘要只在 item 变时算一次，别每次重组重跑。
+                val preview = remember(item) { previewOf(item) }
                 if (preview.isNotBlank()) {
                     Text(
                         text = preview,
@@ -172,7 +174,9 @@ fun ItemRow(
             val vineShade = scheme.scrim.copy(alpha = 0.36f)
             val vineHighlight = scheme.secondary.copy(alpha = 0.44f)
             Canvas(
-                modifier = Modifier.matchParentSize().semantics {
+                // P14：藤蔓覆盖层单独成层。没有它时任何动画 tick 都会把整屏重录、每张卡
+                // 重跑最多 27 片叶的 Path 构造；同屏关联卡片越多越卡，根因就在这里。
+                modifier = Modifier.matchParentSize().isolatedDrawLayer().semantics {
                     contentDescription = when {
                         vineLevel > 0 -> "同组藤蔓覆盖 $vineLevel 档"
                         connectedFromPrev -> "接上一张的藤蔓"
@@ -230,7 +234,7 @@ private fun LinkedVineStrip(linkedCount: Int) {
             .semantics { contentDescription = "关联 $linkedCount 篇" },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
+        Canvas(modifier = Modifier.matchParentSize().isolatedDrawLayer()) {
             drawLinkedVineStack(count = linkedCount, color = main, strokeWidth = 1.4.dp.toPx())
         }
         Text(

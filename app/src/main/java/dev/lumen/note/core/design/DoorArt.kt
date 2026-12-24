@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.lumen.note.ui.theme.ShiguangColors
@@ -47,6 +48,20 @@ import kotlin.math.roundToInt
 
 /** 浅色门铃的横臂高度（h 的比例），鸟的停点也跟着它算。 */
 val DAY_BELL_ARM_Y: Float = 0.27f
+
+/**
+ * P14：下裙板内凹板的阴影 alpha（旧版是 `ink.shad` 原样 0.42 的实心深块 → 像大黑板）。
+ * 降到 0.16 后是「比门木色略深一点的凹板」，不再是一块黑板。`P14LayerTest` 守住这条。
+ */
+internal const val DOOR_LOWER_PANEL_SHADE_ALPHA: Float = 0.16f
+
+/**
+ * P14：浅色门铃左右镜像后，小鸟在横臂上的停点（w 的比例，鸟贴图左缘的锚）。
+ *
+ * 镜像前是 0.660（横臂水平段靠墙一端外侧）；`drawHangingBell` 整段 `scale(-1,1)` 后
+ * 原点对到 `w - 0.660w = 0.340w`。停点公式仍是 `w * 该值 - dstW / 2`，与旧版同形。
+ */
+const val DAY_BELL_PERCH_X: Float = 0.34f
 
 /** 深色壁灯的灯顶高度（h 的比例），乌鸦停点也跟着它算。 */
 val NIGHT_LANTERN_ROOF_Y: Float = 0.30f
@@ -402,6 +417,9 @@ fun DrawScope.drawConservatoryDoor(ink: DoorInk) {
     )
 
     // ---- 下木裙板：外压线 + 内凹板 + 斜角线脚 + 横木纹 ----
+    // P14（1.3.0 真机反馈「未完全去除下方小黑板」）：内凹板原来是 ink.shad 的深色实心块，
+    // 在深色主题下读起来就是一块大黑板。这里改成与门同木色、只压 16% 的阴影，并压淡
+    // 横木纹——它就是普通的下裙板，不是黑板。
     drawRoundRect(
         color = ink.wood,
         topLeft = Offset(stileL, panelT),
@@ -413,13 +431,13 @@ fun DrawScope.drawConservatoryDoor(ink: DoorInk) {
     val pT = panelT + (panelB - panelT) * 0.12f
     val pB = panelB - (panelB - panelT) * 0.12f
     drawRoundRect(
-        color = ink.shad,
+        color = ink.shad.copy(alpha = DOOR_LOWER_PANEL_SHADE_ALPHA),
         topLeft = Offset(pL, pT),
         size = Size(pR - pL, pB - pT),
         cornerRadius = CornerRadius(2f * u),
     )
     drawRoundRect(
-        color = ink.hl.copy(alpha = 0.34f),
+        color = ink.hl.copy(alpha = 0.50f),
         topLeft = Offset(pL + u * 2.2f, pT + u * 2.2f),
         size = Size(pR - pL - u * 4.4f, pB - pT - u * 4.4f),
         cornerRadius = CornerRadius(1.6f * u),
@@ -427,10 +445,10 @@ fun DrawScope.drawConservatoryDoor(ink: DoorInk) {
     )
     // 凹板的斜角线脚（上/左压暗，下/右提亮）
     val mit = glassW * 0.10f
-    drawLine(ink.shad, Offset(pL, pT), Offset(pL + mit, pT + mit * 0.7f), strokeWidth = u * 1.0f)
-    drawLine(ink.shad, Offset(pR, pT), Offset(pR - mit, pT + mit * 0.7f), strokeWidth = u * 1.0f)
-    drawLine(ink.hl, Offset(pL, pB), Offset(pL + mit, pB - mit * 0.7f), strokeWidth = u * 0.9f)
-    drawLine(ink.hl, Offset(pR, pB), Offset(pR - mit, pB - mit * 0.7f), strokeWidth = u * 0.9f)
+    drawLine(ink.shad.copy(alpha = 0.30f), Offset(pL, pT), Offset(pL + mit, pT + mit * 0.7f), strokeWidth = u * 1.0f)
+    drawLine(ink.shad.copy(alpha = 0.30f), Offset(pR, pT), Offset(pR - mit, pT + mit * 0.7f), strokeWidth = u * 1.0f)
+    drawLine(ink.hl.copy(alpha = 0.55f), Offset(pL, pB), Offset(pL + mit, pB - mit * 0.7f), strokeWidth = u * 0.9f)
+    drawLine(ink.hl.copy(alpha = 0.55f), Offset(pR, pB), Offset(pR - mit, pB - mit * 0.7f), strokeWidth = u * 0.9f)
     drawGrainLine(ink.grain, u * 0.85f, pL + u * 6f, pT + (pB - pT) * 0.34f, pR - u * 6f, pT + (pB - pT) * 0.36f, u * 1.0f, 4)
     drawGrainLine(ink.grain, u * 0.85f, pL + u * 8f, pT + (pB - pT) * 0.66f, pR - u * 8f, pT + (pB - pT) * 0.68f, u * 1.0f, 4)
 
@@ -993,11 +1011,14 @@ fun DrawScope.drawHangingPlaque(ink: DoorInk) {
 // =========================================================================
 
 /**
- * 浅色顶栏的门铃：右墙竖座 + 卷曲托架（上臂 + 下 S 撑）+ 吊环 + 钟形铃（带唇沿、装饰环、
+ * 浅色顶栏的门铃：墙座 + 卷曲托架（上臂 + 下 S 撑）+ 吊环 + 钟形铃（带唇沿、装饰环、
  * 钟舌）+ 串珠拉绳 + 流苏。托架不动，[shakeDeg] 只转吊环以下（绕悬点，像真门铃）。
  *
  * P13（参考 3e）：下 S 撑缩回墙板侧（不再伸到铃身）；钟舌上端藏在铃口内，坠球退到
  * 金属唇沿下方，串珠绳再接在球下。
+ *
+ * P14：整只左右镜像（`scale(-1,1)`，墙座改在左、托架朝右、铃在右）。下面所有坐标
+ * 仍是镜像前的（原右墙座）写法；镜像后鸟的停点换成 [DAY_BELL_PERCH_X]。
  */
 fun DrawScope.drawHangingBell(
     bell: Color,
@@ -1014,194 +1035,200 @@ fun DrawScope.drawHangingBell(
     val u = 1.dp.toPx()
     val armY = h * DAY_BELL_ARM_Y
 
-    // ---- 右墙上的老铁座（竖牌，右侧带卷边）----
-    val plateL = w * 0.820f
-    val plateR = w * 0.935f
-    val plateT = h * 0.160f
-    val plateB = h * 0.720f
-    val plate = Path().apply {
-        moveTo(plateL + u * 0.9f, plateT)
-        lineTo(plateR - u * 0.9f, plateT)
-        quadraticTo(plateR, plateT, plateR, plateT + u * 0.9f)
-        lineTo(plateR, plateT + (plateB - plateT) * 0.28f)
-        quadraticTo(plateR + u * 1.6f, plateT + (plateB - plateT) * 0.38f, plateR, plateT + (plateB - plateT) * 0.50f)
-        lineTo(plateR, plateB - u * 0.9f)
-        quadraticTo(plateR, plateB, plateR - u * 0.9f, plateB)
-        quadraticTo((plateL + plateR) / 2f, plateB - h * 0.035f, plateL + u * 0.9f, plateB)
-        quadraticTo(plateL, plateB, plateL, plateB - u * 0.9f)
-        lineTo(plateL, plateT + (plateB - plateT) * 0.50f)
-        quadraticTo(plateL - u * 1.6f, plateT + (plateB - plateT) * 0.38f, plateL, plateT + (plateB - plateT) * 0.28f)
-        lineTo(plateL, plateT + u * 0.9f)
-        quadraticTo(plateL, plateT, plateL + u * 0.9f, plateT)
-        close()
-    }
-    drawPath(plate, ironDark)
-    drawPath(plate, iron)
-    drawLine(ironLight.copy(alpha = 0.65f), Offset(plateL + u * 1.7f, plateT + h * 0.03f), Offset(plateL + u * 1.7f, plateB - h * 0.04f), strokeWidth = u * 0.8f, cap = StrokeCap.Round)
-    val screwX = (plateL + plateR) / 2f
-    drawCircle(ironDark, radius = u * 1.2f, center = Offset(screwX, plateT + (plateB - plateT) * 0.22f))
-    drawCircle(ironLight.copy(alpha = 0.7f), radius = u * 0.5f, center = Offset(screwX - u * 0.3f, plateT + (plateB - plateT) * 0.22f - u * 0.3f))
-    drawCircle(ironDark, radius = u * 1.2f, center = Offset(screwX, plateT + (plateB - plateT) * 0.78f))
-    drawCircle(ironLight.copy(alpha = 0.7f), radius = u * 0.5f, center = Offset(screwX - u * 0.3f, plateT + (plateB - plateT) * 0.78f - u * 0.3f))
-
-    // ---- 上臂：从墙座弯出，末端卷成小钩；0.66w 起保持水平（鸟停点按 armY 算）----
-    val hangX = w * 0.430f
-    val arm = Path().apply {
-        moveTo(plateL + u * 0.2f, h * 0.34f)
-        cubicTo(w * 0.790f, h * 0.190f, w * 0.735f, armY, w * 0.660f, armY)
-        // P13：水平臂一直伸到吊环上方（hangX），吊环从臂下挂出来；末端卷一个小卷须
-        lineTo(hangX - u * 1.0f, armY)
-        cubicTo(hangX - u * 2.4f, armY, hangX - u * 3.4f, armY - h * 0.030f, hangX - u * 2.6f, armY - h * 0.065f)
-        cubicTo(hangX - u * 1.4f, armY - h * 0.100f, hangX + u * 1.2f, armY - h * 0.075f, hangX + u * 1.8f, armY - h * 0.040f)
-    }
-    drawPath(arm, ironDark, style = Stroke(width = u * 3.4f))
-    drawPath(arm, iron, style = Stroke(width = u * 2.4f))
-    drawPath(arm, ironLight.copy(alpha = 0.65f), style = Stroke(width = u * 0.8f))
-    // 上臂在墙座上的铆接圆座（让托架明确从铁座里伸出来）
-    val armRoot = Offset(plateL + u * 0.4f, h * 0.34f)
-    drawCircle(ironDark, radius = u * 3.0f, center = armRoot)
-    drawCircle(iron, radius = u * 2.2f, center = armRoot)
-    drawCircle(
-        ironLight.copy(alpha = 0.60f),
-        radius = u * 0.6f,
-        center = Offset(armRoot.x - u * 0.7f, armRoot.y - u * 0.7f),
-    )
-
-    // ---- 下撑：P13 缩回墙板附近的 S 卷，整条都留在铃身右侧，不穿过铃体 ----
-    val brace = Path().apply {
-        moveTo(plateL + u * 0.4f, h * 0.600f)
-        cubicTo(w * 0.790f, h * 0.580f, w * 0.740f, h * 0.500f, w * 0.700f, h * 0.445f)
-        cubicTo(w * 0.678f, h * 0.415f, w * 0.660f, h * 0.395f, w * 0.646f, h * 0.370f)
-        cubicTo(w * 0.634f, h * 0.348f, w * 0.644f, h * 0.330f, w * 0.662f, h * 0.332f)
-        cubicTo(w * 0.677f, h * 0.334f, w * 0.681f, h * 0.353f, w * 0.667f, h * 0.362f)
-    }
-    drawPath(brace, ironDark, style = Stroke(width = u * 2.8f))
-    drawPath(brace, iron, style = Stroke(width = u * 1.9f))
-    drawPath(brace, ironLight.copy(alpha = 0.55f), style = Stroke(width = u * 0.65f))
-    // 下撑在墙座上的小铆钉
-    drawCircle(ironDark, radius = u * 1.8f, center = Offset(plateL + u * 0.4f, h * 0.600f))
-    drawCircle(iron, radius = u * 1.2f, center = Offset(plateL + u * 0.4f, h * 0.600f))
-
-    // 吊钩环
-    val pivotY = armY + u * 0.8f
-    drawCircle(iron, radius = u * 2.2f, center = Offset(hangX, armY + u * 0.6f), style = Stroke(width = u * 1.3f))
-    drawCircle(ironLight.copy(alpha = 0.6f), radius = u * 2.2f, center = Offset(hangX - u * 0.2f, armY + u * 0.4f), style = Stroke(width = u * 0.55f))
-
-    // ---- 吊环以下：绕悬点摇晃 ----
-    rotate(shakeDeg, pivot = Offset(hangX, pivotY)) {
-        val cx = hangX
-        val crownY = h * 0.355f
-        val skirtY = h * 0.635f
-        val lipY = h * 0.672f
-        val half = w * 0.155f
-        val shoulder = w * 0.052f
-
-        // 吊耳与钟顶钮
-        drawLine(iron, Offset(cx, armY + u * 2.4f), Offset(cx, crownY - u * 1.2f), strokeWidth = u * 1.6f, cap = StrokeCap.Round)
-        drawCircle(iron, radius = u * 1.5f, center = Offset(cx, crownY - u * 2.4f), style = Stroke(width = u * 1.0f))
-
-        // 钟身
-        val body = Path().apply {
-            moveTo(cx - half, skirtY)
-            cubicTo(cx - half * 0.82f, skirtY - h * 0.10f, cx - half * 0.64f, crownY + h * 0.035f, cx - shoulder, crownY)
-            quadraticTo(cx, crownY - h * 0.022f, cx + shoulder, crownY)
-            cubicTo(cx + half * 0.64f, crownY + h * 0.035f, cx + half * 0.82f, skirtY - h * 0.10f, cx + half, skirtY)
-            lineTo(cx + half * 1.18f, lipY)
-            quadraticTo(cx, lipY + h * 0.028f, cx - half * 1.18f, lipY)
+    // P14：整只门铃左右镜像（用户：「铃铛还是没反过来，朝左啊」）。
+    // 下面所有几何仍按镜像前坐标写；scale(-1,1) 绕画布中线翻过来后：
+    // 墙座在左（原右）、托架朝右伸（原左）、铃在墙座右边。
+    scale(scaleX = -1f, scaleY = 1f, pivot = Offset(w / 2f, h / 2f)) {
+        // ---- 墙上的老铁座（镜像前坐标：右墙；镜像后落在左墙）----
+        val plateL = w * 0.820f
+        val plateR = w * 0.935f
+        val plateT = h * 0.160f
+        val plateB = h * 0.720f
+        val plate = Path().apply {
+            moveTo(plateL + u * 0.9f, plateT)
+            lineTo(plateR - u * 0.9f, plateT)
+            quadraticTo(plateR, plateT, plateR, plateT + u * 0.9f)
+            lineTo(plateR, plateT + (plateB - plateT) * 0.28f)
+            quadraticTo(plateR + u * 1.6f, plateT + (plateB - plateT) * 0.38f, plateR, plateT + (plateB - plateT) * 0.50f)
+            lineTo(plateR, plateB - u * 0.9f)
+            quadraticTo(plateR, plateB, plateR - u * 0.9f, plateB)
+            quadraticTo((plateL + plateR) / 2f, plateB - h * 0.035f, plateL + u * 0.9f, plateB)
+            quadraticTo(plateL, plateB, plateL, plateB - u * 0.9f)
+            lineTo(plateL, plateT + (plateB - plateT) * 0.50f)
+            quadraticTo(plateL - u * 1.6f, plateT + (plateB - plateT) * 0.38f, plateL, plateT + (plateB - plateT) * 0.28f)
+            lineTo(plateL, plateT + u * 0.9f)
+            quadraticTo(plateL, plateT, plateL + u * 0.9f, plateT)
             close()
         }
-        drawPath(body, bellDark)
-        drawPath(body, bell)
+        drawPath(plate, ironDark)
+        drawPath(plate, iron)
+        drawLine(ironLight.copy(alpha = 0.65f), Offset(plateL + u * 1.7f, plateT + h * 0.03f), Offset(plateL + u * 1.7f, plateB - h * 0.04f), strokeWidth = u * 0.8f, cap = StrokeCap.Round)
+        val screwX = (plateL + plateR) / 2f
+        drawCircle(ironDark, radius = u * 1.2f, center = Offset(screwX, plateT + (plateB - plateT) * 0.22f))
+        drawCircle(ironLight.copy(alpha = 0.7f), radius = u * 0.5f, center = Offset(screwX - u * 0.3f, plateT + (plateB - plateT) * 0.22f - u * 0.3f))
+        drawCircle(ironDark, radius = u * 1.2f, center = Offset(screwX, plateT + (plateB - plateT) * 0.78f))
+        drawCircle(ironLight.copy(alpha = 0.7f), radius = u * 0.5f, center = Offset(screwX - u * 0.3f, plateT + (plateB - plateT) * 0.78f - u * 0.3f))
 
-        // 左侧亮带 / 右侧暗带（不靠渐变也能看出黄铜的圆柱感）
-        val glaze = Path().apply {
-            moveTo(cx - half * 0.40f, crownY + h * 0.025f)
-            cubicTo(cx - half * 0.58f, crownY + h * 0.100f, cx - half * 0.72f, skirtY - h * 0.080f, cx - half * 0.80f, skirtY - h * 0.015f)
-            cubicTo(cx - half * 0.68f, skirtY - h * 0.045f, cx - half * 0.44f, crownY + h * 0.110f, cx - half * 0.24f, crownY + h * 0.040f)
-            close()
+        // ---- 上臂：从墙座弯出，末端卷成小钩；0.66w 起保持水平（鸟停点按 armY 算）----
+        val hangX = w * 0.430f
+        val arm = Path().apply {
+            moveTo(plateL + u * 0.2f, h * 0.34f)
+            cubicTo(w * 0.790f, h * 0.190f, w * 0.735f, armY, w * 0.660f, armY)
+            // P13：水平臂一直伸到吊环上方（hangX），吊环从臂下挂出来；末端卷一个小卷须
+            lineTo(hangX - u * 1.0f, armY)
+            cubicTo(hangX - u * 2.4f, armY, hangX - u * 3.4f, armY - h * 0.030f, hangX - u * 2.6f, armY - h * 0.065f)
+            cubicTo(hangX - u * 1.4f, armY - h * 0.100f, hangX + u * 1.2f, armY - h * 0.075f, hangX + u * 1.8f, armY - h * 0.040f)
         }
-        drawPath(glaze, bellLight.copy(alpha = 0.52f))
-        val shade = Path().apply {
-            moveTo(cx + half * 0.42f, crownY + h * 0.040f)
-            cubicTo(cx + half * 0.66f, crownY + h * 0.120f, cx + half * 0.82f, skirtY - h * 0.100f, cx + half * 0.90f, skirtY - h * 0.010f)
-            cubicTo(cx + half * 0.72f, skirtY - h * 0.060f, cx + half * 0.52f, crownY + h * 0.130f, cx + half * 0.30f, crownY + h * 0.055f)
-            close()
-        }
-        drawPath(shade, bellDark.copy(alpha = 0.42f))
-
-        // 下摆沿：外翻的唇 + 底口暗影；P13 先画暗腔、再画钟舌，最后把金属唇沿压上来
-        drawOval(bellDark, topLeft = Offset(cx - half * 1.12f, lipY - h * 0.020f), size = Size(half * 2.24f, h * 0.055f))
-        drawOval(Color(0xFF2A2116).copy(alpha = 0.62f), topLeft = Offset(cx - half * 0.86f, lipY - h * 0.004f), size = Size(half * 1.72f, h * 0.032f))
-        // 钟舌上端藏进铃口（唇沿会盖住它）；坠球退到唇沿下方，球顶不碰金属唇沿
-        val claperY = lipY + h * 0.081f
-        drawLine(bellDark, Offset(cx, lipY - h * 0.012f), Offset(cx, claperY), strokeWidth = u * 1.25f, cap = StrokeCap.Round)
-        drawCircle(bellDark, radius = u * 2.6f, center = Offset(cx, claperY))
-        drawCircle(bell, radius = u * 2.15f, center = Offset(cx, claperY))
-        drawCircle(bellLight.copy(alpha = 0.65f), radius = u * 0.8f, center = Offset(cx - u * 0.55f, claperY - u * 0.55f))
-        // 金属唇沿压在钟舌上端之前
-        val lip = Path().apply {
-            moveTo(cx - half * 1.18f, lipY)
-            quadraticTo(cx, lipY + h * 0.030f, cx + half * 1.18f, lipY)
-        }
-        drawPath(lip, bellLight, style = Stroke(width = u * 1.15f))
-        drawPath(lip, bellDark.copy(alpha = 0.65f), style = Stroke(width = u * 0.45f))
-
-        // 钟身装饰环
-        drawPath(
-            Path().apply {
-                moveTo(cx - shoulder * 0.95f, crownY + h * 0.028f)
-                quadraticTo(cx, crownY + h * 0.052f, cx + shoulder * 0.95f, crownY + h * 0.028f)
-            },
-            bellDark.copy(alpha = 0.55f),
-            style = Stroke(width = u * 0.75f),
-        )
-        drawPath(
-            Path().apply {
-                moveTo(cx - half * 0.62f, skirtY - h * 0.035f)
-                quadraticTo(cx, skirtY - h * 0.015f, cx + half * 0.62f, skirtY - h * 0.035f)
-            },
-            bellDark.copy(alpha = 0.45f),
-            style = Stroke(width = u * 0.7f),
+        drawPath(arm, ironDark, style = Stroke(width = u * 3.4f))
+        drawPath(arm, iron, style = Stroke(width = u * 2.4f))
+        drawPath(arm, ironLight.copy(alpha = 0.65f), style = Stroke(width = u * 0.8f))
+        // 上臂在墙座上的铆接圆座（让托架明确从铁座里伸出来）
+        val armRoot = Offset(plateL + u * 0.4f, h * 0.34f)
+        drawCircle(ironDark, radius = u * 3.0f, center = armRoot)
+        drawCircle(iron, radius = u * 2.2f, center = armRoot)
+        drawCircle(
+            ironLight.copy(alpha = 0.60f),
+            radius = u * 0.6f,
+            center = Offset(armRoot.x - u * 0.7f, armRoot.y - u * 0.7f),
         )
 
-        // 钟顶小钮
-        drawCircle(bellLight, radius = u * 1.5f, center = Offset(cx, crownY - u * 0.6f))
-
-        // 拉绳：坠球下的一小串铜珠，接到流苏（球已退到唇沿下方，见上）
-        val ropeTop = claperY + u * 2.9f
-        val ropeBottom = h * 0.885f
-        drawLine(bellDark, Offset(cx, ropeTop - u * 0.4f), Offset(cx, ropeBottom), strokeWidth = u * 1.0f, cap = StrokeCap.Round)
-        for (i in 0 until 4) {
-            val t = i.toFloat() / 3f
-            val by = ropeTop + (ropeBottom - ropeTop) * t
-            drawCircle(bellDark, radius = u * 1.15f, center = Offset(cx, by))
-            drawCircle(bell, radius = u * 0.9f, center = Offset(cx, by))
-            drawCircle(bellLight.copy(alpha = 0.5f), radius = u * 0.35f, center = Offset(cx - u * 0.25f, by - u * 0.25f))
+        // ---- 下撑：P13 缩回墙板附近的 S 卷，整条都留在铃身右侧，不穿过铃体 ----
+        val brace = Path().apply {
+            moveTo(plateL + u * 0.4f, h * 0.600f)
+            cubicTo(w * 0.790f, h * 0.580f, w * 0.740f, h * 0.500f, w * 0.700f, h * 0.445f)
+            cubicTo(w * 0.678f, h * 0.415f, w * 0.660f, h * 0.395f, w * 0.646f, h * 0.370f)
+            cubicTo(w * 0.634f, h * 0.348f, w * 0.644f, h * 0.330f, w * 0.662f, h * 0.332f)
+            cubicTo(w * 0.677f, h * 0.334f, w * 0.681f, h * 0.353f, w * 0.667f, h * 0.362f)
         }
+        drawPath(brace, ironDark, style = Stroke(width = u * 2.8f))
+        drawPath(brace, iron, style = Stroke(width = u * 1.9f))
+        drawPath(brace, ironLight.copy(alpha = 0.55f), style = Stroke(width = u * 0.65f))
+        // 下撑在墙座上的小铆钉
+        drawCircle(ironDark, radius = u * 1.8f, center = Offset(plateL + u * 0.4f, h * 0.600f))
+        drawCircle(iron, radius = u * 1.2f, center = Offset(plateL + u * 0.4f, h * 0.600f))
 
-        // 流苏
-        val tasselTop = h * 0.895f
-        val tasselBott = h * 0.985f
-        drawCircle(bellDark, radius = u * 1.9f, center = Offset(cx, tasselTop))
-        drawCircle(bell, radius = u * 1.5f, center = Offset(cx, tasselTop))
-        val tassel = Path().apply {
-            moveTo(cx - u * 1.3f, tasselTop + u * 1.2f)
-            cubicTo(cx - u * 2.6f, tasselTop + h * 0.040f, cx - u * 2.2f, tasselBott - h * 0.010f, cx, tasselBott)
-            cubicTo(cx + u * 2.2f, tasselBott - h * 0.010f, cx + u * 2.6f, tasselTop + h * 0.040f, cx + u * 1.3f, tasselTop + u * 1.2f)
-            close()
-        }
-        drawPath(tassel, bell)
-        for (i in -1..1) {
-            val dx = i * u * 1.1f
-            drawLine(
-                color = bellDark.copy(alpha = 0.55f),
-                start = Offset(cx + dx * 0.5f, tasselTop + h * 0.025f),
-                end = Offset(cx + dx * 1.5f, tasselBott - u * 0.4f),
-                strokeWidth = u * 0.55f,
-                cap = StrokeCap.Round,
+        // 吊钩环
+        val pivotY = armY + u * 0.8f
+        drawCircle(iron, radius = u * 2.2f, center = Offset(hangX, armY + u * 0.6f), style = Stroke(width = u * 1.3f))
+        drawCircle(ironLight.copy(alpha = 0.6f), radius = u * 2.2f, center = Offset(hangX - u * 0.2f, armY + u * 0.4f), style = Stroke(width = u * 0.55f))
+
+        // ---- 吊环以下：绕悬点摇晃 ----
+        rotate(shakeDeg, pivot = Offset(hangX, pivotY)) {
+            val cx = hangX
+            val crownY = h * 0.355f
+            val skirtY = h * 0.635f
+            val lipY = h * 0.672f
+            val half = w * 0.155f
+            val shoulder = w * 0.052f
+
+            // 吊耳与钟顶钮
+            drawLine(iron, Offset(cx, armY + u * 2.4f), Offset(cx, crownY - u * 1.2f), strokeWidth = u * 1.6f, cap = StrokeCap.Round)
+            drawCircle(iron, radius = u * 1.5f, center = Offset(cx, crownY - u * 2.4f), style = Stroke(width = u * 1.0f))
+
+            // 钟身
+            val body = Path().apply {
+                moveTo(cx - half, skirtY)
+                cubicTo(cx - half * 0.82f, skirtY - h * 0.10f, cx - half * 0.64f, crownY + h * 0.035f, cx - shoulder, crownY)
+                quadraticTo(cx, crownY - h * 0.022f, cx + shoulder, crownY)
+                cubicTo(cx + half * 0.64f, crownY + h * 0.035f, cx + half * 0.82f, skirtY - h * 0.10f, cx + half, skirtY)
+                lineTo(cx + half * 1.18f, lipY)
+                quadraticTo(cx, lipY + h * 0.028f, cx - half * 1.18f, lipY)
+                close()
+            }
+            drawPath(body, bellDark)
+            drawPath(body, bell)
+
+            // 左侧亮带 / 右侧暗带（不靠渐变也能看出黄铜的圆柱感）
+            val glaze = Path().apply {
+                moveTo(cx - half * 0.40f, crownY + h * 0.025f)
+                cubicTo(cx - half * 0.58f, crownY + h * 0.100f, cx - half * 0.72f, skirtY - h * 0.080f, cx - half * 0.80f, skirtY - h * 0.015f)
+                cubicTo(cx - half * 0.68f, skirtY - h * 0.045f, cx - half * 0.44f, crownY + h * 0.110f, cx - half * 0.24f, crownY + h * 0.040f)
+                close()
+            }
+            drawPath(glaze, bellLight.copy(alpha = 0.52f))
+            val shade = Path().apply {
+                moveTo(cx + half * 0.42f, crownY + h * 0.040f)
+                cubicTo(cx + half * 0.66f, crownY + h * 0.120f, cx + half * 0.82f, skirtY - h * 0.100f, cx + half * 0.90f, skirtY - h * 0.010f)
+                cubicTo(cx + half * 0.72f, skirtY - h * 0.060f, cx + half * 0.52f, crownY + h * 0.130f, cx + half * 0.30f, crownY + h * 0.055f)
+                close()
+            }
+            drawPath(shade, bellDark.copy(alpha = 0.42f))
+
+            // 下摆沿：外翻的唇 + 底口暗影；P13 先画暗腔、再画钟舌，最后把金属唇沿压上来
+            drawOval(bellDark, topLeft = Offset(cx - half * 1.12f, lipY - h * 0.020f), size = Size(half * 2.24f, h * 0.055f))
+            drawOval(Color(0xFF2A2116).copy(alpha = 0.62f), topLeft = Offset(cx - half * 0.86f, lipY - h * 0.004f), size = Size(half * 1.72f, h * 0.032f))
+            // 钟舌上端藏进铃口（唇沿会盖住它）；坠球退到唇沿下方，球顶不碰金属唇沿
+            val claperY = lipY + h * 0.081f
+            drawLine(bellDark, Offset(cx, lipY - h * 0.012f), Offset(cx, claperY), strokeWidth = u * 1.25f, cap = StrokeCap.Round)
+            drawCircle(bellDark, radius = u * 2.6f, center = Offset(cx, claperY))
+            drawCircle(bell, radius = u * 2.15f, center = Offset(cx, claperY))
+            drawCircle(bellLight.copy(alpha = 0.65f), radius = u * 0.8f, center = Offset(cx - u * 0.55f, claperY - u * 0.55f))
+            // 金属唇沿压在钟舌上端之前
+            val lip = Path().apply {
+                moveTo(cx - half * 1.18f, lipY)
+                quadraticTo(cx, lipY + h * 0.030f, cx + half * 1.18f, lipY)
+            }
+            drawPath(lip, bellLight, style = Stroke(width = u * 1.15f))
+            drawPath(lip, bellDark.copy(alpha = 0.65f), style = Stroke(width = u * 0.45f))
+
+            // 钟身装饰环
+            drawPath(
+                Path().apply {
+                    moveTo(cx - shoulder * 0.95f, crownY + h * 0.028f)
+                    quadraticTo(cx, crownY + h * 0.052f, cx + shoulder * 0.95f, crownY + h * 0.028f)
+                },
+                bellDark.copy(alpha = 0.55f),
+                style = Stroke(width = u * 0.75f),
             )
+            drawPath(
+                Path().apply {
+                    moveTo(cx - half * 0.62f, skirtY - h * 0.035f)
+                    quadraticTo(cx, skirtY - h * 0.015f, cx + half * 0.62f, skirtY - h * 0.035f)
+                },
+                bellDark.copy(alpha = 0.45f),
+                style = Stroke(width = u * 0.7f),
+            )
+
+            // 钟顶小钮
+            drawCircle(bellLight, radius = u * 1.5f, center = Offset(cx, crownY - u * 0.6f))
+
+            // 拉绳：坠球下的一小串铜珠，接到流苏（球已退到唇沿下方，见上）
+            val ropeTop = claperY + u * 2.9f
+            val ropeBottom = h * 0.885f
+            drawLine(bellDark, Offset(cx, ropeTop - u * 0.4f), Offset(cx, ropeBottom), strokeWidth = u * 1.0f, cap = StrokeCap.Round)
+            for (i in 0 until 4) {
+                val t = i.toFloat() / 3f
+                val by = ropeTop + (ropeBottom - ropeTop) * t
+                drawCircle(bellDark, radius = u * 1.15f, center = Offset(cx, by))
+                drawCircle(bell, radius = u * 0.9f, center = Offset(cx, by))
+                drawCircle(bellLight.copy(alpha = 0.5f), radius = u * 0.35f, center = Offset(cx - u * 0.25f, by - u * 0.25f))
+            }
+
+            // 流苏
+            val tasselTop = h * 0.895f
+            val tasselBott = h * 0.985f
+            drawCircle(bellDark, radius = u * 1.9f, center = Offset(cx, tasselTop))
+            drawCircle(bell, radius = u * 1.5f, center = Offset(cx, tasselTop))
+            val tassel = Path().apply {
+                moveTo(cx - u * 1.3f, tasselTop + u * 1.2f)
+                cubicTo(cx - u * 2.6f, tasselTop + h * 0.040f, cx - u * 2.2f, tasselBott - h * 0.010f, cx, tasselBott)
+                cubicTo(cx + u * 2.2f, tasselBott - h * 0.010f, cx + u * 2.6f, tasselTop + h * 0.040f, cx + u * 1.3f, tasselTop + u * 1.2f)
+                close()
+            }
+            drawPath(tassel, bell)
+            for (i in -1..1) {
+                val dx = i * u * 1.1f
+                drawLine(
+                    color = bellDark.copy(alpha = 0.55f),
+                    start = Offset(cx + dx * 0.5f, tasselTop + h * 0.025f),
+                    end = Offset(cx + dx * 1.5f, tasselBott - u * 0.4f),
+                    strokeWidth = u * 0.55f,
+                    cap = StrokeCap.Round,
+                )
+            }
         }
     }
+
 }
 
 // =========================================================================

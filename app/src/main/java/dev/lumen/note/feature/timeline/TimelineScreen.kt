@@ -564,6 +564,10 @@ private fun BoxChipRow(
     drag: ItemDragController,
 ) {
     val hoveredChip = drag.hoveredKey
+    // P14：原来在 chip-all 的 item lambda 里每次重组 sumOf 全盒子；缓存一下。
+    val allCount = remember(state.boxes, state.uncategorizedCount) {
+        state.boxes.sumOf { it.count } + state.uncategorizedCount
+    }
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -571,7 +575,7 @@ private fun BoxChipRow(
         item(key = "chip-all") {
             BoxChip(
                 name = "全部",
-                count = state.boxes.sumOf { it.count } + state.uncategorizedCount,
+                count = allCount,
                 color = MaterialTheme.colorScheme.primary,
                 selected = state.filter is TimelineFilter.All,
                 onClick = { onSelect(TimelineFilter.All) },
@@ -650,6 +654,10 @@ private fun TimelineList(
         }
     }
 
+    // P14：多选态每次重组都拿 List 做 `in`（O(已选数)×可见行）。转成一个 HashSet 查 O(1)。
+    // List 本身保持不变——顺序 = 点选顺序 = 组锚点语义（见 selectedIds 注释）。
+    val selectedSet = remember(selectedIds) { selectedIds.toHashSet() }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
@@ -665,7 +673,7 @@ private fun TimelineList(
                 )
             }
             items(group.items, key = { it.id }) { item ->
-                val isSelected = selecting && item.id in selectedIds
+                val isSelected = selecting && item.id in selectedSet
                 val base = if (selecting) {
                     Modifier
                 } else {

@@ -29,4 +29,20 @@ object ShiguangFonts {
     val Display: FontFamily = FontFamily(
         Font(R.font.lxgw_wenkai_tc_regular, FontWeight.Normal),
     )
+
+    /**
+     * P14：门牌专用的手写体（Ma Shan Zheng，马善政毛笔楷书，SIL OFL 1.1）。
+     *
+     * 用户 1.4.0 反馈（针对 1.3.0 真机）：「未换为手写字体」。1.3.0 的门牌字仍是
+     * [Display]（LXGW WenKai，印刷楷体，用户不认它作「手写体」）。这里另打包一套
+     * 手写毛笔字，只给门牌的主字「拾光」用（标题、正文、四块入口黑板都不动；「Menu」是
+     * 拉丁字母，Ma Shan Zheng 的小写太草、10sp 读不出，仍用 WenKai 标题族）。
+     * 文件在 `res/font/ma_shan_zheng_regular.ttf`，授权全文随工程放在
+     * `assets/fonts/ofl-mashanzheng.txt`（与 LXGW 的授权文件同一目录）。
+     *
+     * 单字重（Regular）：与 [Display] 一样只请求 FontWeight.Normal，不要请求粗体。
+     */
+    val Hand: FontFamily = FontFamily(
+        Font(R.font.ma_shan_zheng_regular, FontWeight.Normal),
+    )
 }

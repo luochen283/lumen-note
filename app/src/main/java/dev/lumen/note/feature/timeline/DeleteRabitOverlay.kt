@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.lumen.note.core.design.Motion
 import dev.lumen.note.core.design.RabitMood
+import dev.lumen.note.core.design.isolatedDrawLayer
 import kotlinx.coroutines.delay
 
 /** 1.1.0：拖出屏幕删除时「兔子跑向树桩」动画层的 testTag。 */
@@ -155,6 +156,8 @@ fun DeleteRabitOverlay(
     Canvas(
         modifier = Modifier
             .fillMaxSize()
+            // P14：16ms 一帧的兔子层单独成层：它自己重录不再连带整屏（同屏卡片越多越贵）。
+            .isolatedDrawLayer()
             .testTag(DELETE_RABIT_TAG),
     ) {
         drawDeleteRabit(local, elapsed, insetLeft, insetTop, insetRight, insetBottom)
