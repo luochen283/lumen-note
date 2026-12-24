@@ -20,11 +20,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -59,8 +54,10 @@ internal const val DOOR_PLAQUE_MENU_SP = 10f
  *   木纹/旧漆高光；浅色奶油/灰木、深色深木 + 玻璃透暖黄光）；
  * - 右上沿门头爬到右门梃的波士顿常春藤（卷须 + 成簇五裂叶，叶片带叶柄接回主藤）；
  * - 门中央直接贴一块收窄的小黑板门牌：「拾光」+ 很小的「Menu」（P13：去吊绳/挂钉、
- *   字号收小；P14：字改 ShiguangFonts.Hand 手写体（Ma Shan Zheng））；
- * - 四块吊挂黑板入口保留「时光轴 / 订阅 / 盒子 / 设置」，高度自适应、整列纵向滚动。
+ *   字号收小；P14：字改 ShiguangFonts.Hand 手写体（Ma Shan Zheng））——**唯一保留的黑板**；
+ * - P15：除「拾光」门牌外，其余四块吊挂小黑板（板、木框、吊绳、挂钉）全部拆掉；
+ *   「时光轴 / 订阅 / 盒子 / 设置」四个入口改成手写体 [ShiguangFonts.Hand] 直接写在
+ *   门板上（透明可点热区，testTag / 语义不变）。
  *
  * 状态栏遮挡：抽屉由 TimelinesScreen 的 `ModalDrawerSheet(windowInsets = WindowInsets(0))` 给出，
  * 内容从屏幕顶开始——门牌因此会被系统状态栏压住（真机截图）。这里用
@@ -115,7 +112,7 @@ fun GlassDoorMenu(
             DoorPlaque()
             Spacer(Modifier.heightIn(min = 12.dp))
 
-            // 从上到下：时光轴 → 订阅 → 盒子 → 设置；每块是一块吊着的小黑板。
+            // 从上到下：时光轴 → 订阅 → 盒子 → 设置；P15 起是直接写在门板上的手写体（无黑板）。
             DoorEntry(label = "时光轴", onClick = onOpenTimeline)
             Spacer(Modifier.heightIn(min = 8.dp))
             DoorEntry(label = "订阅", onClick = onOpenSubscriptions)
@@ -182,19 +179,36 @@ private fun DoorPlaque() {
     }
 }
 
+/** P15：门板上手写菜单入口的字号（30sp；纯文字，无黑板）。 */
+internal const val DOOR_ENTRY_TEXT_SP = 30f
+
+/** P15：手写菜单入口的整行点击热区最小高度（仍 72dp，与之前黑板行的热区口径一致）。 */
+internal const val DOOR_ENTRY_MIN_HEIGHT_DP = 72
+
 /**
- * 一块吊着的小黑板（带木框）。高度自适应（min 72dp + 文本内边距），大字号时板跟着长；
- * testTag 与语义 contentDescription / role 保留 P7/P9 的口径（`doorEntryTag(label)`）。
+ * P15：直接写在门板上的菜单入口。
+ *
+ * 用户第十一轮反馈原话：**「我要的是除了拾光的小黑板以外的小黑板都拆了，然后字是
+ * 手写体直接写门板上」**。1.4.0 只改了门牌的字，四块入口仍是「吊挂小黑板」——
+ * 这一轮把四块黑板（板面/木框/吊绳/挂钉/粉笔擦痕）整块删掉，只剩手写体
+ * [ShiguangFonts.Hand] 的「时光轴 / 订阅 / 盒子 / 设置」直接写在门上。
+ *
+ * 可点热区仍是整行（min 72dp），testTag（[doorEntryTag]）、contentDescription 与
+ * Role.Button 的口径不变，P7/P9/P12 的用例照旧。
  */
 @Composable
 private fun DoorEntry(label: String, onClick: () -> Unit) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val ink = doorInk(dark)
-    val cord = MaterialTheme.colorScheme.secondary
+    // 「直接写在门上」的墨色：浅色门上是深墨；深色门（暖光玻璃）上是粉笔白。
+    val handInk = if (dark) {
+        ShiguangColors.Chalk.copy(alpha = 0.92f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = DOOR_ENTRY_MIN_HEIGHT_DP.dp)
             .testTag(doorEntryTag(label))
             .semantics {
                 contentDescription = label
@@ -203,94 +217,15 @@ private fun DoorEntry(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.matchParentSize().isolatedDrawLayer()) {
-            val w = size.width
-            val h = size.height
-            val u = 1.dp.toPx()
-            val boardTop = h * 0.17f
-            val boardBottom = h * 0.97f
-            val left = w * 0.14f
-            val right = w * 0.86f
-            val boardW = right - left
-            val boardH = boardBottom - boardTop
-            val frameT = 2.6f * u
-
-            // 吊绳 + 两颗钉（黑板从上往下挂着）
-            val pinL = Offset(w * 0.32f, 2.5f * u)
-            val pinR = Offset(w * 0.68f, 2.5f * u)
-            val eyeL = Offset(left + boardW * 0.16f, boardTop + 4f * u)
-            val eyeR = Offset(right - boardW * 0.16f, boardTop + 4f * u)
-            drawLine(ink.shad, Offset(pinL.x + u, pinL.y + u), Offset(eyeL.x + u, eyeL.y + u), strokeWidth = 1.4f * u)
-            drawLine(ink.shad, Offset(pinR.x + u, pinR.y + u), Offset(eyeR.x + u, eyeR.y + u), strokeWidth = 1.4f * u)
-            drawLine(cord.copy(alpha = 0.70f), pinL, eyeL, strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-            drawLine(cord.copy(alpha = 0.70f), pinR, eyeR, strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-            drawCircle(cord, radius = 1.7f * u, center = pinL)
-            drawCircle(cord, radius = 1.7f * u, center = pinR)
-
-            // 板后落影 + 木框（与门牌的框同一套颜色）
-            drawRoundRect(
-                color = ink.shad,
-                topLeft = Offset(left + 1.4f * u, boardTop + 2.2f * u),
-                size = Size(boardW, boardH),
-                cornerRadius = CornerRadius(5f * u),
-            )
-            drawRoundRect(
-                color = ink.plackFrame,
-                topLeft = Offset(left, boardTop),
-                size = Size(boardW, boardH),
-                cornerRadius = CornerRadius(5f * u),
-            )
-            drawLine(
-                color = ink.plackLight.copy(alpha = 0.55f),
-                start = Offset(left + 3f * u, boardTop + 1.6f * u),
-                end = Offset(right - 3f * u, boardTop + 1.6f * u),
-                strokeWidth = 0.9f * u,
-                cap = StrokeCap.Round,
-            )
-            // 粉笔板面
-            drawRoundRect(
-                color = ink.board,
-                topLeft = Offset(left + frameT, boardTop + frameT),
-                size = Size(boardW - frameT * 2f, boardH - frameT * 2f),
-                cornerRadius = CornerRadius(3.6f * u),
-            )
-            drawRoundRect(
-                color = ink.plackLight.copy(alpha = 0.30f),
-                topLeft = Offset(left + frameT + 1.2f * u, boardTop + frameT + 1.2f * u),
-                size = Size(boardW - frameT * 2f - 2.4f * u, boardH - frameT * 2f - 2.4f * u),
-                cornerRadius = CornerRadius(3f * u),
-                style = Stroke(width = 0.7f * u),
-            )
-            // 低对比的粉笔擦痕
-            drawLine(
-                color = ink.chalk.copy(alpha = 0.05f),
-                start = Offset(left + frameT + 8f * u, boardTop + boardH * 0.30f),
-                end = Offset(right - frameT - 10f * u, boardTop + boardH * 0.33f),
-                strokeWidth = 3f * u,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = ink.chalk.copy(alpha = 0.04f),
-                start = Offset(left + frameT + 12f * u, boardTop + boardH * 0.67f),
-                end = Offset(right - frameT - 8f * u, boardTop + boardH * 0.70f),
-                strokeWidth = 2.4f * u,
-                cap = StrokeCap.Round,
-            )
-            // 板槽（粉笔灰）
-            drawLine(
-                color = ink.chalk.copy(alpha = 0.16f),
-                start = Offset(left + frameT + 5f * u, boardBottom - frameT - 2f * u),
-                end = Offset(right - frameT - 5f * u, boardBottom - frameT - 2f * u),
-                strokeWidth = 1.5f * u,
-                cap = StrokeCap.Round,
-            )
-        }
         Text(
             text = label,
-            style = MaterialTheme.typography.displaySmall,
-            color = ShiguangColors.Chalk,
+            style = MaterialTheme.typography.displaySmall.copy(
+                fontFamily = ShiguangFonts.Hand,
+                fontSize = DOOR_ENTRY_TEXT_SP.sp,
+                lineHeight = 38.sp,
+            ),
+            color = handInk,
             letterSpacing = 2.sp,
-            modifier = Modifier.padding(top = 9.dp, bottom = 2.dp),
         )
     }
 }

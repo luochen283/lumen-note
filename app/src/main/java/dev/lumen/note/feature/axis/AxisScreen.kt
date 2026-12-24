@@ -168,7 +168,9 @@ fun AxisBody(
 
     // `now()` 只取一次：页面开着时若跨过午夜，标签忽然从「今天」变成「昨天」
     // 比停在打开那一刻的标签更让人困惑。
-    val nowMillis = remember(items) { System.currentTimeMillis() }
+    // P15：键原来写成 `remember(items)`——每次数据变化都会重取 now 并让下面整个
+    // `buildState` 的 remember 失效（审计 F8）。改成无键 remember，真的只取一次。
+    val nowMillis = remember { System.currentTimeMillis() }
 
     val state = remember(items, period, zoom, expandedKeys, nowMillis) {
         VineLayout.buildState(

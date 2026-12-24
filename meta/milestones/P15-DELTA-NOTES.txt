@@ -1,0 +1,98 @@
+拾光（Shiguang）· P15 里程碑增量说明
+====================================
+
+里程碑：P15（1.5.0：性能续查（藤蔓位图缓存/重组收口）· 阴阳屏 · 门板手写菜单）
+日期：2026-12-24
+基线：P14 全量包（dist/shiguang-P14.zip，1.4.0）之后的当前全量源码 + 本 DELTA-NOTES。
+版本 1.5.0 / versionCode 7 / Room schema v4（无库表变化、无新迁移）。
+
+证据边界：本轮用户第十一轮真机反馈来自其自己安装的 **1.4.0**；开发机侧仍没有真机/模拟器，
+        修复后的 1.5.0 尚未真机验证。所有 UI、字体、观感仍是 Robolectric 语义 + JVM 纯函数 +
+        构建验证；**没有运行 profiler / 没有真机帧率测量**。不要说「已真机验证」。
+
+零、这一轮用户说了什么（第十一轮反馈，来自其 1.4.0）
+----------------------------------------------------
+1. 「1：仍然卡顿，继续排查，实在不行就多派几个代理全量排查」
+2. 「2：阴阳屏问题：在侧边栏页面点击画面右侧后显示」
+3. 「3：我要的是除了拾光的小黑板以外的小黑板都拆了，然后字是手写体直接写门板上你耳朵聋吗？」
+
+附图：Screenshot_20261224_231616_dev.lumen.note.jpg（shot1 阴阳屏：右半屏 ~10% 暗）/
+      Screenshot_20261224_231610_dev.lumen.note.jpg（shot2 抽屉门：四块黑板还在）。
+（已复制到 P15-feedback/shot1-scrim.png.jpg、shot2-menu.jpg。）
+
+一、性能续查（回应第 1 条）
+----------------------------
+四路只读代理审计（perf-draw / perf-recompose / perf-vinecost / scrim-bug，代码级、无 profiler）复核：
+1. P14 的 graphicsLayer 层隔离本身正确（Compose 1.13 空 block 确实建层、常量实例、layer 在
+   draw 修饰符外层，9 个调用点全对）——它挡的是「一次 tick 触发的全屏重录」。
+2. 1.4.0 仍卡的主要剩余原因（仍随同屏关联卡片数线性放大）：
+   a) layer 只降「重录频率」不降「回放成本」：graphicsLayer 不是离屏纹理，DisplayList 每帧
+      仍在 RenderThread 重放。drawGroupIvyCoverage 档 3 = 27 叶 × 15 draw ≈ 431 draw / 140 Path /
+      ~4900 段曲线当量 / 卡（同屏 7 张 ≈ 3000 draw/帧，16.6ms 预算 35%~90%）。**这是主因。**
+   b) `Modifier.itemDragSource` 是 composed {}（无 equals）→ ItemRow 的 modifier 参数恒不等 →
+      永远不可跳过 → 每次 uiState 变化整表藤蔓重画。多选态（base=Modifier）反而可跳过。
+   c) TimelineScreen 顶层 `val newNoteCategoryId = (state.filter as? Box)?.id` 无条件读 state →
+      任何 uiState 发射整屏重组；message 在 TimelineUiState 里 → 一条 Snackbar 2 次全屏 pass。
+   d) 深色灯呼吸 60ms 常驻；AxisScreen 的 remember(items){now} 每次数据变化作废 buildState；
+      paperGrain 全屏 ~10MB 位图。后三类只是候选，未全做。
+3. 本轮落码（不改外观）：
+   - VineArt.kt 新增 `Modifier.ivyCoverageLayer(level, anchor, fromPrev, toNext, color, accent,
+     shade, highlight)`：drawWithCache 把整块「同组覆盖 + 上下相邻连接」烘成 ImageBitmap，
+     每帧 1 次 drawImage（档 3 431 draw → 1 draw）。ItemRow 用
+     remember(level, anchor, fromPrev, toNext, 4 色) 稳住 modifier（防 drawWithCache lambda
+     identity 坑，P13 PaperGrain 踩过）。
+   - TimelineScreen 删顶层 state 读：newNoteCategoryId 改在 click lambda 里
+     (state.filter as? TimelineFilter.Box)?.id 现算。
+   - TimelineViewModel.message 移出 TimelineUiState → 独立 val message: StateFlow<String?>（_message）；
+     TimelineScreen collectAsStateWithLifecycle 单独读。
+   - TimelineList：itemDragSource 用 remember(item.id, item.displayTitle, selecting, drag) 留同一实例。
+   - AxisScreen：remember(items){now} → remember{now}。
+4. 没做（候选，别误报）：灯呼吸烘静态灯身只动画光晕、paperGrain 平铺小纹理、groupByDay 记忆化、
+   drawIvyTimelineVine 位图化、itemDragSource 本体改 ModifierNodeElement。docs/05 K89。
+5. 边界：没有 profiler / 真机帧率；以上是代码级失效范围 + 调用次数估算，**不宣称已修好**。
+
+二、阴阳屏（回应第 2 条）
+------------------------
+1. 截图实测：边界 x=540/1080 正好 50%，左 242 → 右 215（≈0.107 黑，12dp 圆角）=
+   Material3 的 pressed state layer（StateTokens.PressedStateLayerOpacity=0.1），不是 M3 Scrim
+   （0.32 全屏），不是 Color.Transparent 的 Surface 底色。
+2. 最可能根因（代码级推演）：自补遮罩用 Surface(onClick=…)（带 M3 ripple，Android 的
+   RippleHostView 是 View 层）；drawerOpenOrOpening 的 isOpen 读 settledValue，close 动画
+   整段仍 true → 节点还在。动画落定摘节点时 RippleHostView 把 pressed 的最后一帧留在右半屏
+   bounds 上。Robolectric capture 150ms 是干净的（View 路径测不到）。
+3. 修复：遮罩可见性改 `drawerState.targetValue == DrawerValue.Open`（点击当帧就移出，不等
+   167ms close 动画落定）；改 Box.clickable(interactionSource = remember { MutableInteractionSource() },
+   indication = null)（不画 ripple）。BackHandler(drawerOpenOrOpening) 仍用 isOpen。
+
+三、门板手写菜单（回应第 3 条）
+------------------------------
+1. 用户原话：「我要的是除了拾光的小黑板以外的小黑板都拆了，然后字是手写体直接写门板上你
+   耳朵聋吗？」——P14 只把门牌「拾光」换 Hand 字，四块入口仍是吊挂小黑板，理解错。
+2. GlassDoorMenu.DoorEntry：原黑板 Canvas（板/框/吊绳/挂钉/粉笔面/擦痕）整块删；改整行透明
+   可点 Box（min 72dp，doorEntryTag、contentDescription、Role.Button 照旧）+ Text(label)
+   ShiguangFonts.Hand 30sp，浅色深墨/深色粉笔白，直接写在门板上。
+   常量：DOOR_ENTRY_TEXT_SP=30f、DOOR_ENTRY_MIN_HEIGHT_DP=72（P15LayerTest 守）。
+3. **只有「拾光」门牌仍是唯一的小黑板**（56dp/16sp/10sp 不变）。
+4. Fonts.kt 注释更新「P15 起门板四入口也用 Hand」；删 5 个旧 canvas 专用 import。
+
+四、测试、构建与证据
+--------------------
+- 新增 app/src/test/java/dev/lumen/note/P15LayerTest.kt 3 条（手写入口 30sp/72dp；门牌
+  56/16/10 不回退；Hand 独立字族）+ P15UiTest.kt 2 条（点右半屏遮罩下一帧消失；拆黑板后四
+  入口 tag/语义/文字仍在且可点）。
+- 全量：**265 用例 / 0 失败 / 0 错误 / 0 跳过，25 套件**（P14 是 260/23）。
+  XML 内部 timestamp 2026-12-24T15:52:29.747Z–15:52:53.548Z（本地 23:52）。
+- lint 0 errors / 4 warnings（同 P14：AndroidGradlePluginVersion ×1 + NewerVersionAvailable ×3）。
+- 版本 1.5.0 / versionCode 7；schema v4 未变。
+- APK：dist/shiguang-1.5.0-debug.apk 55,461,453 B / 424e13e033e0a13ade80a683f0d5f946fc2440fd46a2de66e02a51df651dbf9d（23:53:05）
+      dist/shiguang-1.5.0-release.apk 15,718,268 B / 8e557f9eb021a887e2b50e4d6e537e8a45e6cb49e2e339859c0d94e1d86a4ebb（23:56:05，已签名）
+- 仍没有真机；没有 profiler；没有变异检验。
+
+五、文件清单
+------------
+新增：P15LayerTest.kt；P15UiTest.kt；meta/milestones/P15-DELTA-NOTES.txt。
+改：  VineArt.kt（ivyCoverageLayer + imports）、ItemRow.kt（overlay 改 remember+ivyCoverageLayer）、
+      TimelineScreen.kt（删顶层 state 读；message 单收；remember itemDragSource）、
+      TimelineViewModel.kt（message 出 UiState）、AxisScreen.kt（nowMillis 键）、
+      GlassDoorMenu.kt（DoorEntry 删黑板→手写文字；常量）、Fonts.kt（注释）、
+      app/build.gradle.kts、ShiguangApp.kt、scripts/build.ps1、docs、catalog。

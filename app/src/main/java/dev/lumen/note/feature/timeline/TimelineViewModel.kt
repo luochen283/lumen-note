@@ -81,8 +81,6 @@ data class TimelineUiState(
     val groupVines: Map<String, GroupVineInfo> = emptyMap(),
     /** 1.1.0：剪贴板缓冲区里等用户拍板的条目（新→旧）。 */
     val bufferEntries: List<BufferEntry> = emptyList(),
-    /** 一次性提示（已存下 / 这条存过了 / 已移入某盒子）。消费后由 [TimelineViewModel.consumeMessage] 清空。 */
-    val message: String? = null,
 )
 
 /**
@@ -113,7 +111,17 @@ class TimelineViewModel(
 
     private val filter = MutableStateFlow<TimelineFilter>(TimelineFilter.All)
     private val query = MutableStateFlow("")
-    private val message = MutableStateFlow<String?>(null)
+    private val _message = MutableStateFlow<String?>(null)
+
+    /**
+     * P15：提示条消息独立成一路 StateFlow，**不再塞进 [TimelineUiState]**。
+     *
+     * 之前 message 是 uiState 的一个字段：Snackbar 一出现/一消费都会让整个
+     * TimelineUiState 重新发射 → 整屏重组两次（审计 F4：每次操作掉 1–2 帧）。
+     * 现在界面单独 collect 它；uiState 不因消息变化而重发。
+     * 消费仍走 [consumeMessage]。
+     */
+    val message: StateFlow<String?> = _message
 
     /**
      * 一次数据源切换的结果。
@@ -160,7 +168,6 @@ class TimelineViewModel(
      * 两层（内 5 + 外 3）每个 lambda 都是强类型，且中间帧总是一起发。
      */
     private data class Aux(
-        val message: String?,
         val counts: ItemCounts,
         val linkCounts: Map<String, Int>,
         val vines: Map<String, GroupVineInfo>,
@@ -168,12 +175,11 @@ class TimelineViewModel(
     )
 
     private val aux: Flow<Aux> = combine(
-        message,
         items.observeCounts(),
         groups.observeCounts(),
         groups.observeGroupMap(),
         buffer.observePending(),
-    ) { msg, counts, links, vines, pending -> Aux(msg, counts, links, vines, pending) }
+    ) { counts, links, vines, pending -> Aux(counts, links, vines, pending) }
 
     /**
      * 界面状态。
@@ -208,7 +214,6 @@ class TimelineViewModel(
             uncategorizedCount = extra.counts.uncategorized,
             trashCount = extra.counts.trash,
             loading = false,
-            message = extra.message,
             linkCounts = extra.linkCounts,
             groupVines = extra.vines,
             bufferEntries = extra.buffer,
@@ -241,20 +246,20 @@ class TimelineViewModel(
         viewModelScope.launch {
             val result = capture.submitText(raw, sourceApp, destination = captureTargetFor(filter.value))
             when (result) {
-                is CaptureService.Result.Saved -> message.value = when {
+                is CaptureService.Result.Saved -> _message.value = when {
                     result.feed && result.noteId != null -> "已拆成两条：文字便签 + 订阅信源"
                     result.feed -> "已作为信源收下，去「订阅」看看"
                     result.noteId != null -> "已拆成两条：文字便签 + 链接"
                     else -> "已收进时光流"
                 }
-                is CaptureService.Result.Duplicate -> message.value = when {
+                is CaptureService.Result.Duplicate -> _message.value = when {
                     result.feed && result.noteId != null -> "信源已存过，文字已存为便签"
                     result.feed -> "这个信源已经存过了"
                     result.noteId != null -> "链接已存过，文字已存为便签"
                     else -> "这条已经存过了"
                 }
                 CaptureService.Result.Empty -> Unit
-                is CaptureService.Result.Failed -> message.value = result.reason
+                is CaptureService.Result.Failed -> _message.value = result.reason
             }
         }
     }
@@ -274,7 +279,7 @@ class TimelineViewModel(
         if (targets.size < 2) return
         viewModelScope.launch {
             val r = groups.join(targets, now())
-            message.value = if (r.isSuccess) {
+            _message.value = if (r.isSuccess) {
                 val joined = r.getOrThrow()
                 when {
                     joined.added == 0 && joined.merged == 0 -> "这些文档已经在同一组里"
@@ -291,7 +296,7 @@ class TimelineViewModel(
     fun leaveGroup(itemId: String) {
         viewModelScope.launch {
             val r = groups.leave(itemId)
-            message.value = if (r.isSuccess) "已移出关联组" else (r.exceptionOrNull()?.message ?: "移出失败")
+            _message.value = if (r.isSuccess) "已移出关联组" else (r.exceptionOrNull()?.message ?: "移出失败")
         }
     }
 
@@ -305,7 +310,7 @@ class TimelineViewModel(
     fun moveTo(itemId: String, categoryId: String?, boxName: String?) {
         viewModelScope.launch {
             val result = items.moveToCategory(itemId, categoryId, now())
-            message.value = if (result.isSuccess) {
+            _message.value = if (result.isSuccess) {
                 if (boxName == null) "已移出盒子" else "已移入「$boxName」"
             } else {
                 result.exceptionOrNull()?.message ?: "移入失败"
@@ -322,7 +327,7 @@ class TimelineViewModel(
     fun softDeleteToRecycle(itemId: String) {
         viewModelScope.launch {
             val result = items.softDelete(itemId, now())
-            message.value = if (result.isSuccess) {
+            _message.value = if (result.isSuccess) {
                 "已移进回收站，可在设置里找回"
             } else {
                 result.exceptionOrNull()?.message ?: "移入回收站失败"
@@ -348,14 +353,14 @@ class TimelineViewModel(
             when (result) {
                 is CaptureService.Result.Saved, is CaptureService.Result.Duplicate -> {
                     val marked = buffer.markPromoted(id)
-                    message.value = when {
+                    _message.value = when {
                         marked.isFailure -> "已存下，但缓冲区状态没更新"
                         result is CaptureService.Result.Duplicate -> "这条已经存过了"
                         else -> "已从缓冲区存下"
                     }
                 }
-                CaptureService.Result.Empty -> message.value = "这条内容是空的"
-                is CaptureService.Result.Failed -> message.value = "存下失败：${result.reason}"
+                CaptureService.Result.Empty -> _message.value = "这条内容是空的"
+                is CaptureService.Result.Failed -> _message.value = "存下失败：${result.reason}"
             }
         }
     }
@@ -396,7 +401,7 @@ class TimelineViewModel(
                     }
                 }
             }
-            message.value = if (failed == 0) {
+            _message.value = if (failed == 0) {
                 "缓冲区已存下 $done 条"
             } else {
                 "存下 $done 条，$failed 条失败${firstError?.let { "：$it" } ?: ""}"
@@ -407,19 +412,19 @@ class TimelineViewModel(
     fun dismissBuffer(id: String) {
         viewModelScope.launch {
             val result = buffer.dismiss(id)
-            message.value = if (result.isSuccess) "已丢掉这条" else (result.exceptionOrNull()?.message ?: "丢弃失败")
+            _message.value = if (result.isSuccess) "已丢掉这条" else (result.exceptionOrNull()?.message ?: "丢弃失败")
         }
     }
 
     fun dismissAllBuffer() {
         viewModelScope.launch {
             val result = buffer.dismissAll()
-            message.value = if (result.isSuccess) "缓冲区已清空" else (result.exceptionOrNull()?.message ?: "清空失败")
+            _message.value = if (result.isSuccess) "缓冲区已清空" else (result.exceptionOrNull()?.message ?: "清空失败")
         }
     }
 
     fun consumeMessage() {
-        message.value = null
+        _message.value = null
     }
 
     companion object {

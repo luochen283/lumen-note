@@ -35,8 +35,9 @@ object ShiguangFonts {
      *
      * 用户 1.4.0 反馈（针对 1.3.0 真机）：「未换为手写字体」。1.3.0 的门牌字仍是
      * [Display]（LXGW WenKai，印刷楷体，用户不认它作「手写体」）。这里另打包一套
-     * 手写毛笔字，只给门牌的主字「拾光」用（标题、正文、四块入口黑板都不动；「Menu」是
-     * 拉丁字母，Ma Shan Zheng 的小写太草、10sp 读不出，仍用 WenKai 标题族）。
+     * 手写毛笔字：P14 只给门牌的主字「拾光」用；P15 起门板上直接写的四个入口
+     * （时光轴 / 订阅 / 盒子 / 设置）也用它（标题与正文不动；「Menu」是拉丁字母，
+     * Ma Shan Zheng 的小写太草、10sp 读不出，仍用 WenKai 标题族）。
      * 文件在 `res/font/ma_shan_zheng_regular.ttf`，授权全文随工程放在
      * `assets/fonts/ofl-mashanzheng.txt`（与 LXGW 的授权文件同一目录）。
      *

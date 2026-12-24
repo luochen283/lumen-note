@@ -15,12 +15,12 @@
   "quickref": [
     {
       "q": "现在做到哪了 / 下一步做什么",
-      "a": "P0–P14 已交付，1.4.0 已签名出包（2026-12-24）。先读 docs/00 §0 的现状与证据；P14 设计口径见 docs/04 §19（性能层隔离/门铃左右镜像/门牌手写体/下方黑板去除），P13 见 §18，P12 见 §17，P11 见 §16，P10 见 §15（关联=组）",
+      "a": "P0–P15 已交付，1.5.0 已签名出包（2026-12-24）。先读 docs/00 §0 的现状与证据；P15 设计口径见 docs/04 §20（性能续查/阴阳屏/门板手写菜单），P14 见 §19，P13 见 §18，P12 见 §17，P11 见 §16，P10 见 §15（关联=组）",
       "ref": "D-001"
     },
     {
       "q": "本机能不能构建 Android",
-      "a": "能（P0–P14 全程实测）。JDK 21 + SDK platform 37.2 + Gradle 9.9.2 都在 D:\\toolchain；开发机侧没有真机 / 没有模拟器",
+      "a": "能（P0–P15 全程实测）。JDK 21 + SDK platform 37.2 + Gradle 9.9.2 都在 D:\\toolchain；开发机侧没有真机 / 没有模拟器",
       "ref": "D-004"
     },
     {
@@ -30,7 +30,7 @@
     },
     {
       "q": "字体怎么解决 / 还打包吗",
-      "a": "P12 已打包 LXGW WenKai TC Regular（霞鶩文楷，SIL OFL 1.1，res/font/lxgw_wenkai_tc_regular.ttf，13,110,528 B）为 ShiguangFonts.Display；9 个 display/headline/title 与 Markdown h1–h6 用打包字、全 Normal 字重，正文仍 SansSerif；release 内资源压成 res/8G.ttf，APK 增约 8 MB。P13 未改字体。P14 另打包 Ma Shan Zheng 手写体（ShiguangFonts.Hand，res/font/ma_shan_zheng_regular.ttf 5,857,936 B，OFL 1.1）只给门牌主字「拾光」；APK 约 +3.8 MB。历史 F5『不打包整套中文衬线』已被 P12 部分取代；是否子集化/加 Bold 待拍板",
+      "a": "P12 已打包 LXGW WenKai TC Regular（霞鶩文楷，SIL OFL 1.1，res/font/lxgw_wenkai_tc_regular.ttf，13,110,528 B）为 ShiguangFonts.Display；9 个 display/headline/title 与 Markdown h1–h6 用打包字、全 Normal 字重，正文仍 SansSerif；release 内资源压成 res/8G.ttf，APK 增约 8 MB。P13 未改字体。P14 另打包 Ma Shan Zheng 手写体（ShiguangFonts.Hand，res/font/ma_shan_zheng_regular.ttf 5,857,936 B，OFL 1.1）只给门牌主字「拾光」；APK 约 +3.8 MB。P15 起门板四入口（时光轴/订阅/盒子/设置）也用 ShiguangFonts.Hand 直接写门板（四块黑板全拆）。历史 F5『不打包整套中文衬线』已被 P12 部分取代；是否子集化/加 Bold 待拍板",
       "ref": "D-005"
     },
     {
@@ -55,12 +55,12 @@
     },
     {
       "q": "踩过哪些坑 / 否决过什么方案",
-      "a": "82 个坑（K1–K82；P14 新增 K76–K82）+ 10 条岔路（F1–F10，含否决理由）+ 6 项待决（Q1–Q6，已全部关闭）+ 追踪路径 T1",
+      "a": "89 个坑（K1–K89；P15 新增 K83–K89）+ 10 条岔路（F1–F10，含否决理由）+ 6 项待决（Q1–Q6，已全部关闭）+ 追踪路径 T1",
       "ref": "D-006"
     },
     {
       "q": "能跑模拟器吗 / 有真机吗",
-      "a": "开发机侧都没有。Hyper-V 与 WHPX 均 Disabled，无 emulator 包、无 AVD、adb devices 为空；本轮用户真机反馈来自其自装的 1.3.0，修复后的 1.4.0 尚未真机验证。真机清单已写（D-008 有效 81 项待执行 = 1–20、24–30、32–85；21–23 已作废，31 已随 P9 作废），验机装已签名的 dist/shiguang-1.4.0-release.apk",
+      "a": "开发机侧都没有。Hyper-V 与 WHPX 均 Disabled，无 emulator 包、无 AVD、adb devices 为空；本轮用户真机反馈来自其自装的 1.4.0，修复后的 1.5.0 尚未真机验证。真机清单已写（D-008 有效 85 项待执行 = 1–20、24–30、32–89；21–23 已作废，31 已随 P9 作废），验机装已签名的 dist/shiguang-1.5.0-release.apk",
       "ref": "D-004"
     },
     {
@@ -75,7 +75,7 @@
     },
     {
       "q": "怎么验收真机",
-      "a": "按 docs/DEVICE_TEST.md 的有效 81 项做（1–20、24–30、32–85；21–23 已作废，31 已随 P9 作废；P14 新增 80–85）；装 dist/shiguang-1.4.0-release.apk（已签名），要日志用 debug 包；每项留截图 / logcat / DB 证据",
+      "a": "按 docs/DEVICE_TEST.md 的有效 85 项做（1–20、24–30、32–89；21–23 已作废，31 已随 P9 作废；P15 新增 86–89）；装 dist/shiguang-1.5.0-release.apk（已签名），要日志用 debug 包；每项留截图 / logcat / DB 证据",
       "ref": "D-008"
     },
     {
@@ -103,7 +103,7 @@
         "D-001",
         "D-008"
       ],
-      "note": "先看判据表（第五节），再对照设计口径逐条核，确认里程碑表里「已验收」的行都有命令输出，最后按真机清单（有效 81 项）逐项执行。"
+      "note": "先看判据表（第五节），再对照设计口径逐条核，确认里程碑表里「已验收」的行都有命令输出，最后按真机清单（有效 85 项）逐项执行。"
     },
     {
       "name": "追查某个决定的来历",
@@ -139,14 +139,14 @@
       "path": "docs/00-断点与续作入口.md",
       "series": "D",
       "kind": "checkpoint",
-      "summary": "唯一续作入口：当前状态、里程碑表、代码地图、新坑、决策表、下一步、六条禁令（P14 / 1.4.0 交付）",
+      "summary": "唯一续作入口：当前状态、里程碑表、代码地图、新坑、决策表、下一步、六条禁令（P15 / 1.5.0 交付）",
       "authority": "current",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 114914,
-      "sha256_12": "e6273a2f4bc2",
-      "updated": "2026-12-24"
+      "bytes": 121965,
+      "sha256_12": "533af30d2c14",
+      "updated": "2026-12-25"
     },
     {
       "id": "D-002",
@@ -195,14 +195,14 @@
       "path": "docs/04-设计口径.md",
       "series": "D",
       "kind": "design",
-      "summary": "唯一设计权威（P13 后按实现校正）：不变量、模块结构、数据模型、采集管线、抓取约束、注册制、安全、UI、测试口径、P7（§12）、P8（§13）、P9（§14）、P10 关联=组与 1.0 签名（§15）、P11 缓冲区/手势/锚点/Jina/Markdown/草稿（§16）、P12 抽屉返回/打包字体/门灯铃爬山虎/兔子三阶段（§17）、P13 性能与主题窗口/门灯铃/藤叶/兔子安全区/鸟乌鸦（§18）、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板（§19）",
+      "summary": "唯一设计权威（P13 后按实现校正）：不变量、模块结构、数据模型、采集管线、抓取约束、注册制、安全、UI、测试口径、P7（§12）、P8（§13）、P9（§14）、P10 关联=组与 1.0 签名（§15）、P11 缓冲区/手势/锚点/Jina/Markdown/草稿（§16）、P12 抽屉返回/打包字体/门灯铃爬山虎/兔子三阶段（§17）、P13 性能与主题窗口/门灯铃/藤叶/兔子安全区/鸟乌鸦（§18）、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板（§19）、P15 性能续查/阴阳屏/门板手写菜单（§20）",
       "authority": "current",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 129711,
-      "sha256_12": "1eba7cc4a612",
-      "updated": "2026-12-24"
+      "bytes": 138263,
+      "sha256_12": "5e53b7826d7a",
+      "updated": "2026-12-25"
     },
     {
       "id": "D-006",
@@ -214,9 +214,9 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 89964,
-      "sha256_12": "9585d05e84ff",
-      "updated": "2026-12-24"
+      "bytes": 97592,
+      "sha256_12": "5e7b09ffbcfd",
+      "updated": "2026-12-25"
     },
     {
       "id": "R-001",
@@ -253,28 +253,28 @@
       "path": "README.md",
       "series": "D",
       "kind": "reference",
-      "summary": "工程门面：一句话定位、当前状态（1.4.0 / P0–P14）、从哪读起、文档制度入口",
+      "summary": "工程门面：一句话定位、当前状态（1.5.0 / P0–P15）、从哪读起、文档制度入口",
       "authority": "supporting",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 3315,
-      "sha256_12": "09cb714713a6",
-      "updated": "2026-12-24"
+      "bytes": 3512,
+      "sha256_12": "460da43e436e",
+      "updated": "2026-12-25"
     },
     {
       "id": "D-008",
       "path": "docs/DEVICE_TEST.md",
       "series": "D",
       "kind": "report",
-      "summary": "真机验收清单：有效 81 项（1–20、24–30、32–85；21–23 已作废，31 已随 P9 作废；50–64 为 P11 新增，65–72 为 P12 新增，73–79 为 P13 新增，80–85 为 P14 新增）操作/预期/证据、安装与 logcat 命令、记录表；开发机侧无设备时全部待做（1.4.0 未真机验证，用户反馈来自 1.3.0）",
+      "summary": "真机验收清单：有效 85 项（1–20、24–30、32–89；21–23 已作废，31 已随 P9 作废；50–64 为 P11 新增，65–72 为 P12 新增，73–79 为 P13 新增，80–85 为 P14 新增，86–89 为 P15 新增）操作/预期/证据、安装与 logcat 命令、记录表；开发机侧无设备时全部待做（1.5.0 未真机验证，用户反馈来自 1.4.0）",
       "authority": "supporting",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 34731,
-      "sha256_12": "d1cc00abe361",
-      "updated": "2026-12-24"
+      "bytes": 36443,
+      "sha256_12": "f2a097854583",
+      "updated": "2026-12-25"
     },
     {
       "id": "D-009",
@@ -309,7 +309,7 @@
       "path": "docs/DEBUGGING.md",
       "series": "D",
       "kind": "reference",
-      "summary": "排查手册：观测手段、traceId 定位链、17 个错误码→阶段、adb 拉库、常见现象（含 P7 四条、P8 三条、P9 五条、P10 四条、P11 缓冲区/草稿/锚点/快照/Jina、P12 抽屉/系统返回/字体/门牌/灯/兔子/藤蔓、P13 主题窗口/性能/乌鸦/兔子安全区/门灯铃等、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板）、证据口径",
+      "summary": "排查手册：观测手段、traceId 定位链、17 个错误码→阶段、adb 拉库、常见现象（含 P7 四条、P8 三条、P9 五条、P10 四条、P11 缓冲区/草稿/锚点/快照/Jina、P12 抽屉/系统返回/字体/门牌/灯/兔子/藤蔓、P13 主题窗口/性能/乌鸦/兔子安全区/门灯铃等、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板、P15 性能续查/阴阳屏/门板手写菜单）、证据口径",
       "authority": "supporting",
       "status": "current",
       "superseded_by": null,

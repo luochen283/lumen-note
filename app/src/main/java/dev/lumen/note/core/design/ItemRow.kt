@@ -173,48 +173,35 @@ fun ItemRow(
             val vineAccent = scheme.secondary
             val vineShade = scheme.scrim.copy(alpha = 0.36f)
             val vineHighlight = scheme.secondary.copy(alpha = 0.44f)
-            Canvas(
-                // P14：藤蔓覆盖层单独成层。没有它时任何动画 tick 都会把整屏重录、每张卡
-                // 重跑最多 27 片叶的 Path 构造；同屏关联卡片越多越卡，根因就在这里。
-                modifier = Modifier.matchParentSize().isolatedDrawLayer().semantics {
-                    contentDescription = when {
-                        vineLevel > 0 -> "同组藤蔓覆盖 $vineLevel 档"
-                        connectedFromPrev -> "接上一张的藤蔓"
-                        else -> "接下一张的藤蔓"
-                    }
-                },
+            val anchor = groupVine?.isAnchor(item.id) == true
+            val description = when {
+                vineLevel > 0 -> "同组藤蔓覆盖 $vineLevel 档"
+                connectedFromPrev -> "接上一张的藤蔓"
+                else -> "接下一张的藤蔓"
+            }
+            // P15：整层烘 ImageBitmap（431 draw → 1 drawImage）+ remember 稳住 modifier、
+            // 不让 drawWithCache 因 lambda 重建而每次重组重烘。P14 的 isolatedDrawLayer
+            // 仍然留着（同层重录时不至于冒到根 layer）。
+            val overlay = remember(
+                vineLevel, anchor, connectedFromPrev, connectedToNext,
+                vineColor, vineAccent, vineShade, vineHighlight,
             ) {
-                val line = 1.4.dp.toPx()
-                if (vineLevel > 0) {
-                    drawGroupIvyCoverage(
+                Modifier
+                    .matchParentSize()
+                    .isolatedDrawLayer()
+                    .semantics { contentDescription = description }
+                    .ivyCoverageLayer(
                         level = vineLevel,
+                        anchor = anchor,
+                        fromPrev = connectedFromPrev,
+                        toNext = connectedToNext,
                         color = vineColor,
-                        strokeWidth = line,
-                        anchor = groupVine?.isAnchor(item.id) == true,
                         accent = vineAccent,
                         shade = vineShade,
                         highlight = vineHighlight,
                     )
-                }
-                if (connectedFromPrev) {
-                    drawIvyPeek(
-                        downward = false,
-                        color = vineColor,
-                        strokeWidth = line,
-                        shade = vineShade,
-                        highlight = vineHighlight,
-                    )
-                }
-                if (connectedToNext) {
-                    drawIvyPeek(
-                        downward = true,
-                        color = vineColor,
-                        strokeWidth = line,
-                        shade = vineShade,
-                        highlight = vineHighlight,
-                    )
-                }
             }
+            Spacer(overlay)
         }
     }
 }

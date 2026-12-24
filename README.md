@@ -4,18 +4,18 @@
 
 本地优先的 Android 收集器：便签 + 网页快照，单一入口「时光流」，盒子（分类）拖拽或列表归类，莫兰迪配色，无账号无云同步。
 
-**当前状态：1.4.0 已出包（P0–P14 已交付）。P14 修复 = 性能 graphicsLayer 层隔离（根因：无 layer 边界的全屏 draw 重录）· 门铃左右镜像 · 门牌手写体 Ma Shan Zheng · 下方小黑板去除。260 用例 0 失败 / 23 套件 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 81 项待真机执行——开发机侧没有真机/模拟器，本轮用户反馈来自其自装的 1.3.0，修复后的 1.4.0 界面行为一律标「未验证」。**
+**当前状态：1.5.0 已出包（P0–P15 已交付）。P15 修复 = 性能续查（藤蔓覆盖层烘 ImageBitmap 431 draw→1 · ItemRow 可跳过 · message 拆出 uiState）· 阴阳屏（遮罩 targetValue 门控 + 无 ripple clickable）· 门板手写菜单（四块黑板全拆，字是手写体直接写门板）。265 用例 0 失败 / 25 套件 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 85 项待真机执行——开发机侧没有真机/模拟器，本轮用户反馈来自其自装的 1.4.0，修复后的 1.5.0 界面行为一律标「未验证」。**
 
 主交付物：
 
-- `dist/shiguang-1.4.0-release.apk`——**已签名，正式包**，15,734,656 B / `9918ec9d004da88d70ebb35d0e6f7f13b15b5f896ede1aa07e6739db6f1faab6`
-- `dist/shiguang-1.4.0-debug.apk`——抓日志用，55,477,837 B / `2b25851aaba2e6214d6749d7813a36ad973f1e05d8f4e7f6cd74a1769100865e`
-- `dist/shiguang-P14.zip`——源码 + APK + 清单（已打包、verify 通过；包 sha/字节以文件自身为准，本文件在包内，不写死）
-- `dist/SHA256SUMS.txt`——10 行（1.4.0 两包 + 旧 1.3.0/1.2.0/1.1.0/1.0.0 八包）
+- `dist/shiguang-1.5.0-release.apk`——**已签名，正式包**，15,718,268 B / `8e557f9eb021a887e2b50e4d6e537e8a45e6cb49e2e339859c0d94e1d86a4ebb`
+- `dist/shiguang-1.5.0-debug.apk`——抓日志用，55,461,453 B / `424e13e033e0a13ade80a683f0d5f946fc2440fd46a2de66e02a51df651dbf9d`
+- `dist/shiguang-P15.zip`——源码 + APK + 清单（已打包、verify 通过；包 sha/字节以文件自身为准，本文件在包内，不写死）
+- `dist/SHA256SUMS.txt`——12 行（1.5.0 两包 + 旧 1.4.0 及更早十包）
 
 > 签名 keystore 在工程外 `..\shiguang-signing\shiguang-release.jks`（口令只在同目录 `signing.properties`，**不进 git**）。证书 SHA-256 = `C5:3A:6F:D0:…:D3:26`；**换 keystore 等于换了一个应用**，0.1.0 装机用户将无法覆盖升级。
 >
-> 字体：P12 起打包 LXGW WenKai TC Regular（SIL OFL 1.1，13,110,528 B），release 内资源压成 `res/8G.ttf`，授权全文在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`；APK 较 1.1.0 增约 8 MB。P13 未改字体。P14 起门牌主字「拾光」改用 Ma Shan Zheng 手写体（ShiguangFonts.Hand，5,857,936 B，OFL 1.1，`assets/fonts/ofl-mashanzheng.txt`）。
+> 字体：P12 起打包 LXGW WenKai TC Regular（SIL OFL 1.1，13,110,528 B），release 内资源压成 `res/8G.ttf`，授权全文在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`；APK 较 1.1.0 增约 8 MB。P13 未改字体。P14 起门牌主字「拾光」改用 Ma Shan Zheng 手写体（ShiguangFonts.Hand，5,857,936 B，OFL 1.1，`assets/fonts/ofl-mashanzheng.txt`）；P15 起门板四入口（时光轴/订阅/盒子/设置）也用手写体直接写门板（四块黑板全拆）。
 
 ## 从哪里读起
 

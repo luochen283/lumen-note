@@ -1,6 +1,8 @@
 package dev.lumen.note.feature.timeline
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -107,6 +108,9 @@ fun TimelineScreen(
     viewModel: TimelineViewModel = viewModel(factory = TimelineViewModel.Factory),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // P15：提示条单独 collect（原来读 state.message 会把整个 TimelineScreen 挂在 uiState 上：
+    // 一条 Snackbar 的出现 + 消费各让整屏重组一次）。
+    val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showCapture by remember { mutableStateOf(false) }
     /** 1.1.0：缓冲区面板是否展开（顶栏「缓冲区」按钮进入）。 */
@@ -126,7 +130,11 @@ fun TimelineScreen(
      */
     var selecting by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<List<String>>(emptyList()) }
-    val newNoteCategoryId = (state.filter as? TimelineFilter.Box)?.id
+    // P15：这里原来有一行无条件读 `state.filter` 的 `val newNoteCategoryId = …`。
+    // 它把整个 TimelineScreen 体挂在 uiState 上：任何字段一变 → 整屏自上而下重组 →
+    // TopAppBar/Scaffold/BoxChipRow/TimelineList 全部重建 → 每张 ItemRow 的 draw lambda
+    // 换新 → 全部藤蔓重画（审计根因链 F3）。现在只在两个 onClick 里现算（读发生在点击时），
+    // 不再在屏幕体作用域读 state。
 
     // 左侧玻璃门菜单：ModalNavigationDrawer 的默认（LTR）起始边就是左边，
     // 不用 P6 那个 RTL 翻转的招了；「半屏」由 ModalDrawerSheet 的 fillMaxWidth(0.5f) 给。
@@ -183,8 +191,8 @@ fun TimelineScreen(
     // 下沉后不依赖 lambda 的重启边界，读点更明确，也不会牵连顶栏其它 slot。
 
     // 一次性提示：显示完立刻清空，否则转屏或重组时会再弹一次。
-    LaunchedEffect(state.message) {
-        val msg = state.message ?: return@LaunchedEffect
+    LaunchedEffect(message) {
+        val msg = message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.consumeMessage()
     }
@@ -285,7 +293,7 @@ fun TimelineScreen(
                                 )
                             }
                             // 只剩「写便签」以外的盒子/设置在玻璃门菜单里。
-                            TextButton(onClick = { onNewNote(newNoteCategoryId) }) {
+                            TextButton(onClick = { onNewNote((state.filter as? TimelineFilter.Box)?.id) }) {
                                 Text("写便签", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                             }
                         },
@@ -353,7 +361,7 @@ fun TimelineScreen(
                             state.total == 0 -> EmptyState(
                                 filtered = state.filter !is TimelineFilter.All,
                                 query = state.query,
-                                onNewNote = { onNewNote(newNoteCategoryId) },
+                                onNewNote = { onNewNote((state.filter as? TimelineFilter.Box)?.id) },
                             )
                             else -> TimelineList(
                                 state = state,
@@ -408,15 +416,20 @@ fun TimelineScreen(
     // onClick 回调会先检查 gesturesEnabled，等于「看得见、点不动」；用户真机就卡在
     // 这个没有关闭按钮的抽屉里。遮罩放在 ModalNavigationDrawer 之后，叠在最上层；
     // 右半屏才能点/右→左滑，左半屏的 GlassDoorMenu 仍然可点可滚。
-    if (drawerOpenOrOpening) {
+    //
+    // P15（用户 1.4.0 真机「阴阳屏问题：在侧边栏页面点击画面右侧后显示」）：
+    //  1) 遮罩的可见性只看 `drawerState.targetValue == DrawerValue.Open`，不再用
+    //     drawerOpenOrOpening：后者的 isOpen 读 settledValue，关闭动画整段仍是 true。
+    //     点遮罩那一下 targetValue 立刻变 Closed → 遮罩当帧就移出组合，不用等动画落定。
+    //  2) 不再用带 Material3 ripple 的 Surface(onClick)：ripple 的 pressed state layer
+    //     就是整块 0.1 黑（与截图像素 242→216 吻合）且是 Android View 层的 RippleHostView
+    //     画的；节点在动画收尾被销毁时会把最后一帧留在右半屏上。改 Box +
+    //     clickable(indication = null)，没有这层不能退场的 alpha。
+    val drawerScrimVisible = drawerState.targetValue == DrawerValue.Open
+    if (drawerScrimVisible) {
         Row(modifier = Modifier.fillMaxSize()) {
             Spacer(Modifier.weight(0.5f))
-            Surface(
-                onClick = {
-                    if (drawerState.targetValue == DrawerValue.Open) {
-                        scope.launch { drawerState.close() }
-                    }
-                },
+            Box(
                 modifier = Modifier
                     .weight(0.5f)
                     .fillMaxHeight()
@@ -425,16 +438,20 @@ fun TimelineScreen(
                         contentDescription = "关闭菜单"
                         role = Role.Button
                     }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (drawerState.targetValue == DrawerValue.Open) {
+                            scope.launch { drawerState.close() }
+                        }
+                    }
                     .swipeLeftTo {
                         if (drawerState.targetValue == DrawerValue.Open) {
                             scope.launch { drawerState.close() }
                         }
                     },
-                shape = MaterialTheme.shapes.small,
-                color = Color.Transparent,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-            ) {}
+            )
         }
     }
 
@@ -674,16 +691,20 @@ private fun TimelineList(
             }
             items(group.items, key = { it.id }) { item ->
                 val isSelected = selecting && item.id in selectedSet
-                val base = if (selecting) {
-                    Modifier
-                } else {
-                    Modifier
-                        // 拖拽源。长按起拖，落点在上方的盒子横条，拖出窗口边缘 = 进回收站。
-                        .itemDragSource(
+                // P15：`Modifier.itemDragSource(...)` 是 `composed {}`，每次组合都返回一个
+                // 没有 equals 的新实例 → 原来 ItemRow 的 modifier 参数恒不等 → 永远不能跳
+                // 过重组 → 每次 uiState 变化都把整表藤蔓重画（审计 F2）。用 remember 把
+                // 同一个实例留住（键含 id/标题/选择态），ItemRow 才能真正 skip。
+                val base = remember(item.id, item.displayTitle, selecting, drag) {
+                    if (selecting) {
+                        Modifier
+                    } else {
+                        Modifier.itemDragSource(
                             itemId = item.id,
                             label = item.displayTitle,
                             controller = drag,
                         )
+                    }
                 }
                 ItemRow(
                     item = item,

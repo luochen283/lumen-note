@@ -1,14 +1,22 @@
 package dev.lumen.note.core.design
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /**
  * 藤蔓与银杏叶的绘制（[[D-005]] §8.7）。
@@ -1658,4 +1666,73 @@ private fun buildIvyCoverage(level: Int, w: Float, h: Float, u: Float): IvyCover
         width = 0.64f,
     )
     return plan
+}
+
+/**
+ * P15：把一张卡片的「同组藤蔓覆盖 + 上下相邻连接」整层烘成一张 [ImageBitmap] 的 drawWithCache 修饰符。
+ *
+ * 为什么（1.4.0 之后「仍然卡顿」的根因，代码级估算、无 profiler）：P14 的 graphicsLayer
+ * 层隔离只挡「什么时候重录」——它不让 DisplayList 的每帧回放变便宜。`drawGroupIvyCoverage`
+ * 档 3 每张卡 27 叶 × 15 次 draw ≈ 431 次 draw、140 个 Path；同屏 7 张 ≈ 3000 draw/帧，
+ * 在 16.6ms 的帧预算里占 35%~90%，「同屏关联卡片越多 → 帧率越低」。
+ * 这里把整层烘成位图：每帧只剩 1 次 drawImage（431 → 1）。烘焙是纯几何，只在
+ * 尺寸 / 档位 / 连接位 / 主题色变化时重烘（由调用方 remember(...) 稳定这个 modifier）。
+ *
+ * 注意：**不要**在调用方每次重组时新建这个 Modifier（drawWithCache 的 Element 按 lambda
+ * 引用比较，lambda 新建会每次重烘——P13 在 PaperGrain 上踩过）。ItemRow 里用
+ * `remember(...)` 把 modifier 留住。画面与逐叶现画的版本一致（同一套 draw 函数、同样像素尺寸）。
+ */
+fun Modifier.ivyCoverageLayer(
+    level: Int,
+    anchor: Boolean,
+    fromPrev: Boolean,
+    toNext: Boolean,
+    color: Color,
+    accent: Color,
+    shade: Color,
+    highlight: Color,
+): Modifier = drawWithCache {
+    val widthPx = size.width.roundToInt().coerceAtLeast(1)
+    val heightPx = size.height.roundToInt().coerceAtLeast(1)
+    val bitmap = ImageBitmap(widthPx, heightPx)
+    CanvasDrawScope().draw(
+        density = this,
+        layoutDirection = layoutDirection,
+        canvas = Canvas(bitmap),
+        size = Size(widthPx.toFloat(), heightPx.toFloat()),
+    ) {
+        val line = 1.4.dp.toPx()
+        if (level > 0) {
+            drawGroupIvyCoverage(
+                level = level,
+                color = color,
+                strokeWidth = line,
+                anchor = anchor,
+                accent = accent,
+                shade = shade,
+                highlight = highlight,
+            )
+        }
+        if (fromPrev) {
+            drawIvyPeek(
+                downward = false,
+                color = color,
+                strokeWidth = line,
+                shade = shade,
+                highlight = highlight,
+            )
+        }
+        if (toNext) {
+            drawIvyPeek(
+                downward = true,
+                color = color,
+                strokeWidth = line,
+                shade = shade,
+                highlight = highlight,
+            )
+        }
+    }
+    onDrawWithContent {
+        drawImage(image = bitmap, dstSize = IntSize(widthPx, heightPx))
+    }
 }
