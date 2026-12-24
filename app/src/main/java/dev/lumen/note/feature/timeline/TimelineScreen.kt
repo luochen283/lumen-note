@@ -70,8 +70,8 @@ import dev.lumen.note.core.design.paperGrain
 import dev.lumen.note.core.design.boxColorOf
 import dev.lumen.note.core.design.boxDropTarget
 import dev.lumen.note.core.design.itemDragSource
+import dev.lumen.note.core.design.swipeHorizontal
 import dev.lumen.note.core.design.swipeLeftTo
-import dev.lumen.note.core.design.swipeRightTo
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.connectedToNextIds
 import dev.lumen.note.feature.buffer.BufferSheet
@@ -82,6 +82,9 @@ import kotlin.math.roundToInt
 
 /** 玻璃门菜单打开时右侧遮罩的 testTag：点罩或在罩上右→左滑都关闭菜单。 */
 const val GLASS_DOOR_SCRIM_TAG = "glass-door-scrim"
+
+/** P16：主界面内容区（双向手势层）的 testTag。空态与列表都在这一层下面。 */
+const val TIMELINE_GESTURE_TAG = "timeline-gesture"
 
 /**
  * 时光流（[[D-005]] §8.4 屏幕 1）。
@@ -119,7 +122,12 @@ fun TimelineScreen(
     var classifyTarget by remember { mutableStateOf<Item?>(null) }
 
     /**
-     * 1.1.0 关联多选：顶栏「多选」进入，点其余条目加选（原 P9 的右→左滑选与「左→右返回」冲突，已删）。
+     * 关联多选（=「文档关联」）。两个入口：
+     * - 1.1.0 起：顶栏「多选」，点条目加选；
+     * - P16 恢复 P9：**主界面内容区右→左滑** → 进入选择态（用户 1.5.0 反馈
+     *   「主界面从右往左滑 无法正常唤起文档关联」）。1.1.0 删它时以为与「左→右返回」冲突，
+     *   其实二级页返回是左→右、主页面右→左本来空着（只有抽屉开时才用于关菜单）。
+     *   必须用 `swipeHorizontal` 一个检测器按方向分派（两个 pointerInput 会互抢 consume）。
      *
      * [selectedIds] 用 **List 而不是 Set**：顺序 = 用户点选顺序，第一条就是组锚点
      * （用户拍板：「用户第一个选定的文档…a 就长出来的比较多」）。
@@ -200,7 +208,7 @@ fun TimelineScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         // 1.1.0：关掉 Material 自带的抽屉手势。它跟「左→右返回 / 拖出屏幕删除」抢轨迹
-        // （真机反馈「拖条目到右边缘菜单莫名展开」）。手势统一由本文件的 swipeRightTo /
+        // （真机反馈「拖条目到右边缘菜单莫名展开」）。手势统一由本文件的 swipeHorizontal /
         // swipeLeftTo 与拖拽控制器管；库自带手势关掉后它的 Scrim 点击也一并失效，
         // 所以菜单打开时的点罩关闭由下面自己画的可点遮罩补上。
         gesturesEnabled = false,
@@ -269,7 +277,8 @@ fun TimelineScreen(
                             )
                         },
                         actions = {
-                            // 1.1.0：选择态入口从「右→左滑」改为顶栏「多选」（与左→右返回不再冲突）。
+                            // 1.1.0：选择态入口（顶栏「多选」）。P16 起主界面内容区右→左滑也能进入
+                            // （见 swipeHorizontal），这里仍保留，作为看得见、读屏可达的入口。
                             TextButton(onClick = {
                                 selecting = !selecting
                                 selectedIds = emptyList()
@@ -349,11 +358,22 @@ fun TimelineScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .testTag(TIMELINE_GESTURE_TAG)
                             // 1.1.0 统一手势：左→右滑 = 打开现有左侧玻璃门菜单（用户纠正「不是挪到右边」）。
                             // drawer 自带手势已关，这里从内容区起手，不抢顶栏返回键。
-                            .swipeRightTo {
-                                if (drawerState.isClosed) scope.launch { drawerState.open() }
-                            },
+                            // P16：同一检测器再分派 右→左 = 进入关联选择态（用户「主界面从右往左滑
+                            // 无法正常唤起文档关联」）。两向必须一个 swipeHorizontal，不能叠两个检测器。
+                            .swipeHorizontal(
+                                onSwipeRight = {
+                                    if (drawerState.isClosed) scope.launch { drawerState.open() }
+                                },
+                                onSwipeLeft = {
+                                    if (!selecting && drawerState.isClosed) {
+                                        selecting = true
+                                        selectedIds = emptyList()
+                                    }
+                                },
+                            ),
                     ) {
                         when {
                             // 首帧不画骨架屏：加载通常在一帧内完成，闪一下反而更脏。

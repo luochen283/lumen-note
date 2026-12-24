@@ -18,11 +18,12 @@ import androidx.compose.ui.unit.dp
  * 手势统一由本文件承担：
  * - 非主页面：左→右滑过阈值 = `onBack()`；
  * - 主页面：左→右滑 = 打开现有**左侧**玻璃门菜单（用户原话纠正：「不是挪到右边」）；
- * - 主页面玻璃门菜单已打开：右→左滑 = 关闭菜单、回主页面。
+ * - 主页面玻璃门菜单已打开：右→左滑 = 关闭菜单、回主页面；
+ * - 主页面内容区（P16 恢复）：右→左滑 = 进入关联选择态（[swipeHorizontal] 的 onSwipeLeft）。
  *
  * 只识别水平方向，垂直滚动列表不会触发；起点在每屏的**内容区**，不抢顶部返回按钮。
- * 阈值与方向做成纯函数 [isBackSwipe] / [isCloseSwipe]，测试能直接钉住两个方向，
- * 避免重演 P9 右→左滑选与返回冲突的错位，也避免 1.1.0 抽屉打开后右→左关不掉。
+ * 阈值与方向做成纯函数 [isBackSwipe] / [isCloseSwipe] / [isSelectSwipe]，测试能直接钉住
+ * 两个方向，避免重演 P9 右→左滑选与返回冲突的错位，也避免 1.1.0 抽屉打开后右→左关不掉。
  */
 enum class SwipeGesture {
     /** 左 → 右（手指向右移，dx 为正）：二级页返回 / 主页面打开玻璃门菜单。 */
@@ -51,6 +52,16 @@ fun isBackSwipe(totalDx: Float, thresholdPx: Float): Boolean = totalDx >= thresh
  * 左→右的手势（正 dx）永远不能触发关闭，反之亦然，避免两个方向互相误伤。
  */
 fun isCloseSwipe(totalDx: Float, thresholdPx: Float): Boolean = totalDx <= -thresholdPx
+
+/**
+ * P16：纯函数——累计水平位移是否构成一次「右→左」的**选择**手势（进入关联选择态）。
+ *
+ * 与 [isCloseSwipe] 同方向（dx 为负）、同阈值（[BACK_SWIPE_THRESHOLD_DP]）。
+ * 1.1.0 把 P9 的 `swipeLeftToSelect` 删掉时，主页面右→左就再没有语义；P16 用户反馈
+ * 「主界面从右往左滑 无法正常唤起文档关联」→ 在**主页面内容区**这一层把它恢复。
+ * 单独起名（不复用 isCloseSwipe）是为了让两条用途的测试断言各自可读。
+ */
+fun isSelectSwipe(totalDx: Float, thresholdPx: Float): Boolean = totalDx <= -thresholdPx
 
 /**
  * 左→右滑动回调。在拖动期间消费事件，避免同一条轨迹被下层的点击/横向滚动当成别的手势。
@@ -91,6 +102,37 @@ fun Modifier.swipeLeftTo(onSwipe: () -> Unit): Modifier = composed {
                 change.consume()
             },
             onDragEnd = { if (isCloseSwipe(total, thresholdPx)) latest() },
+        )
+    }
+}
+
+/**
+ * P16：主界面**内容区**的双向水平手势——左→右 = 打开左侧玻璃门（[isBackSwipe]），
+ * 右→左 = 进入关联选择态（[isSelectSwipe]）。
+ *
+ * **为什么合成一个检测器**：`detectHorizontalDragGestures` 在过阈值时会 `change.consume()`，
+ * 同一条触摸轨迹只能被第一个认出的检测器消费。如果外层挂 [swipeRightTo]、里层（条目）再挂
+ * 一个 `swipeLeftToSelect`，先到的那个把事件吃掉，另一个方向就永远收不到 → 两个方向必须
+ * 由**同一个**检测器按总位移的正负分派。
+ *
+ * 只在主页面内容区（时光流列表 / 空态那个 Box）挂；二级页的 `swipeRightTo` 返回不受影响。
+ */
+fun Modifier.swipeHorizontal(onSwipeRight: () -> Unit, onSwipeLeft: () -> Unit): Modifier = composed {
+    val latestRight by rememberUpdatedState(onSwipeRight)
+    val latestLeft by rememberUpdatedState(onSwipeLeft)
+    val thresholdPx = with(LocalDensity.current) { BACK_SWIPE_THRESHOLD_DP.dp.toPx() }
+    pointerInput(thresholdPx) {
+        var total = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { total = 0f },
+            onHorizontalDrag = { change, amount ->
+                total += amount
+                change.consume()
+            },
+            onDragEnd = {
+                if (isBackSwipe(total, thresholdPx)) latestRight()
+                else if (isSelectSwipe(total, thresholdPx)) latestLeft()
+            },
         )
     }
 }

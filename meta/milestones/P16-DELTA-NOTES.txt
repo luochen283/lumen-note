@@ -1,0 +1,95 @@
+拾光（Shiguang）· P16 里程碑增量说明
+====================================
+
+里程碑：P16（1.6.0：主界面右→左滑恢复「唤起文档关联」）
+日期：2026-12-25
+基线：P15 全量包（dist/shiguang-P15.zip，1.5.0）之后的当前全量源码 + 本 DELTA-NOTES。
+版本 1.6.0 / versionCode 8 / Room schema v4（无库表变化、无新迁移）。
+
+证据边界：本轮用户第十二轮真机反馈来自其自己安装的 **1.5.0**；开发机侧仍没有真机/模拟器，
+        修复后的 1.6.0 尚未真机验证。所有界面/手势只有 Robolectric 语义 + JVM 纯函数 + 构建验证；
+        没有 profiler、没有真机帧率、没有真机手势手感。不要说「已真机验证」。
+
+零、这一轮用户说了什么（第十二轮反馈，来自其 1.5.0）
+----------------------------------------------------
+1. 「但是...从右往左滑，也就是主界面从右往左滑 无法正常唤起文档关联.....」
+2. 「不过不知道为什么出现了个小手图标，我点了小手之后它就开始选定了？？」
+
+没有附图。第 2 句的「小手图标」在代码里没有对应物（见 docs/05 K91）。
+
+一、主界面右→左滑 = 唤起文档关联选择态（回应第 1 条）
+------------------------------------------------------
+1. 1.1.0 删掉了 P9 的 swipeLeftToSelect，理由是「右→左滑选与左→右返回冲突」；
+   实际返回是左→右（isBackSwipe，正 dx），选择是右→左（负 dx），主页面右→左本来空着
+   （只有玻璃门抽屉打开时用于关菜单）。1.1.0–1.5.0 期间选择态只能从顶栏「多选」进。
+2. 真正的技术坑：同一层叠两个 detectHorizontalDragGestures 会在过阈值时互相 change.consume()，
+   先认出的那个把事件吃掉，另一个方向永远收不到。所以不能「外层 swipeRightTo + 条目
+   swipeLeftToSelect」各挂一个检测器。
+3. 落码：
+   - core/design/Gestures.kt 新增
+     `isSelectSwipe(totalDx, thresholdPx) = totalDx <= -thresholdPx`
+     （与 isCloseSwipe 同向同阈值 64dp，与 isBackSwipe 反向）。
+   - 新增 `Modifier.swipeHorizontal(onSwipeRight, onSwipeLeft)`：一个
+     detectHorizontalDragGestures，onDragEnd 看总位移正负分派；两个回调都用
+     rememberUpdatedState 保鲜。
+   - feature/timeline/TimelineScreen.kt 内容区把 `.swipeRightTo { 开玻璃门 }` 换成
+     `.swipeHorizontal(onSwipeRight = { 开玻璃门 }, onSwipeLeft = { if (!selecting &&
+     drawerState.isClosed) { selecting = true; selectedIds = emptyList() } })`；
+     新增 `TIMELINE_GESTURE_TAG = "timeline-gesture"` 供 UI 测试。
+4. 选择态语义不变：List 顺序 = 点选顺序，第一条 = 组锚点；顶栏「多选 / 完成」保留为第二入口
+   （可见、读屏可达）。这一轮先做「唤起选择态 → 点条目加选」，**没有恢复 P9 的
+   item 级『滑哪张就选中哪张』**（内容区一个检测器拿不到可靠 item 命中；若要再加一层
+   item 手势又会回到互相 consume 的坑）。已写进 docs/00 §0 的待拍板项与 docs/04 §21.2。
+
+二、「小手图标」的核对（回应第 2 条）
+------------------------------------
+1. 全仓 `Icons.` 0 处；res/drawable 只有 ic_launcher_*；没有手形 Canvas / VectorDrawable。
+2. 能进入选择态的自有入口只有 TimelineScreen 顶栏的
+   TextButton(if (selecting) "完成" else "多选")（1.1.0 起）。
+3. 因此本轮按「用户把『多选』两个小字说成小手图标」理解；P16 没有为了这句话新增/删除
+   任何图标，只恢复了右→左滑。若「小手」是系统悬浮球 / 输入法 / 无障碍按钮，不属于本应用；
+   真机确认放 DEVICE_TEST 91（需用户截图）。
+
+三、测试、构建与证据
+--------------------
+- 新增 app/src/test/java/dev/lumen/note/P16LayerTest.kt 3 条：
+  isSelectSwipe 的 64dp 边界与反方向；与 isBackSwipe 反向、与 isCloseSwipe 同向同阈值；
+  阈值常量仍是 64dp。
+- 新增 P16UiTest.kt 4 条：
+  ① swipeHorizontal 双向各只回调一次；
+  ② 真实主界面（插两条便签、真 TimelineViewModel）右→左滑出现「已选 0 条」，点「乙条」后
+     「已选 1 条」；
+  ③ 主界面左→右滑仍出现 GLASS_DOOR_SCRIM_TAG（玻璃门没被吃掉）；
+  ④ 顶栏「多选」仍能进选择态。
+- 全量：**272 用例 / 0 失败 / 0 错误 / 0 跳过，27 套件**（P15 是 265/25）。
+  XML 内部 timestamp 2026-12-24T16:34:11.549Z–16:34:44.147Z（本地 00:34）。
+- lint 0 errors / 4 warnings（同 P14/P15：AndroidGradlePluginVersion ×1 + NewerVersionAvailable ×3）。
+- 版本 1.6.0 / versionCode 8；schema v4 未变；APP_VERSION="1.6.0"；build.ps1 $Version='1.6.0'。
+- APK：dist/shiguang-1.6.0-debug.apk 55,461,453 B /
+       0ffe9c9f2c4ba1f69b07977526e15eed9107efa39bc244412e66ac289d7dc1a0（00:35:04）
+      dist/shiguang-1.6.0-release.apk 15,718,272 B /
+       97c92e6285664ef75740199a96b8b0b326f886d43e152a5278ff5331dafa617b（00:38:46，已签名）
+- apksigner verify EXIT=0，证书 SHA-256 c53a6fd0c18250dc11a542869392bc0bb37222c1eedbd8cc1bd0b4758d9fd326
+  / SHA-1 f3023cd2531aa9ca4a81adf3d4c6843fadcff0ae 不变；aapt2 badging versionCode 8 /
+  versionName 1.6.0；release 仍含 res/8G.ttf、res/Iq.ttf 与两份 OFL 授权。
+- dist/SHA256SUMS.txt 14 行（1.6.0 两包 + 1.5.0 及更早十二包）。
+- 仍没有真机；没有变异检验；没有真机手势/系统返回边界证据。
+
+四、文件清单
+------------
+新增：app/src/test/java/dev/lumen/note/P16LayerTest.kt
+      app/src/test/java/dev/lumen/note/P16UiTest.kt
+      meta/milestones/P16-DELTA-NOTES.txt
+改：  app/src/main/java/dev/lumen/note/core/design/Gestures.kt（isSelectSwipe + swipeHorizontal）
+      app/src/main/java/dev/lumen/note/feature/timeline/TimelineScreen.kt
+        （内容区 swipeHorizontal、TIMELINE_GESTURE_TAG、注释、import）
+      app/build.gradle.kts、ShiguangApp.kt、scripts/build.ps1
+      docs/00、docs/04、docs/05、docs/DEVICE_TEST、README、meta/catalog.json
+临时：C:\Users\Administrator\Desktop\新建文件夹 (2)\P16-feedback\（build.log、文档改稿脚本；
+      不进包）。P16 无程序截图（本轮无视觉改动）。
+
+五、未做 / 待拍板
+-----------------
+- 右→左滑是「先唤起选择态再点选」（本轮）还是「滑哪张就选中哪张」（P9 原语义）：待用户拍板。
+- 系统手势导航下从屏幕最右边缘起手可能被系统返回截走：DEVICE_TEST 90 要求从屏幕中部起手并记录。
+- 字体子集化/粗体、Jina API key/超时 UX、旧订阅快照 Markdown、旧 .html 快照策略：沿旧待决。
