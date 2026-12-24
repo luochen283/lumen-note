@@ -433,7 +433,7 @@ class P6LayerTest {
 
     @Test
     fun `鸟只在彩蛋窗口里落在横杆上`() {
-        // 周期 5 分钟，第 42 秒起停 8 秒。边界各测一次：窗口前、窗口首、窗口末、窗口后。
+        // 周期 3 分钟（P13 从 5 分钟缩短），第 42 秒起停 8 秒。边界各测一次：窗口前、窗口首、窗口末、窗口后。
         assertFalse("周期开头不该有鸟", BirdVisit.perchAt(0L))
         assertFalse("窗口前一毫秒", BirdVisit.perchAt(BirdVisit.OFFSET_MS - 1))
         assertTrue("窗口第一毫秒", BirdVisit.perchAt(BirdVisit.OFFSET_MS))

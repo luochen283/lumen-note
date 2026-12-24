@@ -1,0 +1,241 @@
+拾光（Shiguang）· P13 里程碑增量说明
+====================================
+
+里程碑：P13（1.3.0：前端刷新/性能与重组范围 · 主题窗口/系统栏 · 门牌/把手/玻璃/夜灯/门铃细节 ·
+        爬山虎叶柄接藤 · 兔子安全区 · 乌鸦与鸟尺寸/3 分钟周期）
+日期：2026-12-24
+基线：P12 全量包（dist/shiguang-P12.zip，1.2.0）之后的一个全量快照；本包 = 当前全量源码 +
+      本 DELTA-NOTES。版本 1.3.0 / versionCode 5 / Room schema v4（无库表变化、无新迁移）。
+包内：源码树（app/src、gradle wrapper、scripts、docs、meta、根目录构建文件、dist 里的 APK 与
+      SHA256SUMS.txt）+ DELTA-NOTES.txt + MANIFEST.txt + SHA256SUMS。
+不进包：app/build、build、.gradle、.kotlin、__pycache__、local.properties、dist/*.zip、
+        meta/milestones。
+证据边界：本轮用户第九轮真机反馈来自其自己安装的 **1.2.0**；**开发机侧仍没有真机/模拟器，
+        修复后的 1.3.0 尚未真机验证**。所有 UI、手势、动画、系统返回、字体显示、主题窗口与
+        观感仍是 Robolectric 语义 + JVM 纯函数 + 构建验证；不要说「已真机验证」。
+        没有运行 profiler / 没有真机帧率测量。
+
+零、这一轮用户说了什么（第九轮反馈要点，来自其 1.2.0）
+----------------------------------------------------
+1. 前端刷新 / 藤蔓是不是在后台持续判定（担心无谓轮询与性能）。
+2. 灯光被渲染成正方形、灯具衔接不对、门铃朝向穿模。
+3. 爬山虎的叶没有「系」到藤上。
+4. 门牌小黑板、把手、门内圆形布光。
+5. 兔子动画。
+6. 彩蛋无乌鸦、两只鸟太小。
+7. 屏幕半边阴阳屏 / 疑似主题没转过去。
+
+（用户原话未随本轮保留；以上是反馈要点。修复后的 1.3.0 仍未被用户在真机上验证。）
+
+一、性能、刷新与判定
+--------------------
+1. 结论先说：**没有后台持续判定**。
+   - TimelineViewModel 没有 delay / while / 定时器 / 轮询；全 app 搜不到
+     PeriodicWorkRequest / AlarmManager / postDelayed / scheduleAtFixedRate。
+   - WorkManager 只做一次性抓取/订阅刷新；Room 的 Flow 只在相关表写入/失效或用户输入时发射。
+   - connectedToNextIds 是 core/model 的纯函数，只在 UI 数据变化/重组时计算，不落库、
+     不后台判定、不轮询（现包在 remember 中）。跨天标签同理，只在 Flow 发射时用 now() 重算。
+2. 重组范围（TimelineScreen）：
+   - 门铃/鸟时钟下沉到私有叶子 DoorbellBellWithClock（仍每秒/40ms 调度，但只重组叶子）；
+   - TimelineList 的 order / groupOf / connectedNext / connectedPrev 用 remember；
+   - BoxChipRow / DeleteZoneHint 在自身内部读 drag.hoveredKey / dragging；
+   - DragGhost 的位置在 offset layout lambda 读。
+   - **纠正一个误判**：旧 doorbellClock 实际是在 TopAppBar.navigationIcon 的 composable lambda
+     里读取，按 Compose scope 本就不会让整个 TimelineScreen 重组；父屏真正会读的是拖拽 hover。
+     不要把「时钟导致整屏重组」写成结论。
+3. drawWithCache 的 lambda 身份问题：
+   - Compose UI 1.13 的 DrawWithCacheElement.equals 比较 lambda 引用；每次重组产生新 lambda
+     会让缓存失效（update → invalidateDrawCache），等于重组时重烘整屏/整门位图。
+   - PaperGrain.kt 改自定义 Modifier.Node：把主题无关的几何烘成白色 alpha 遮罩，绘制时用
+     ColorFilter.tint(SrcIn) 按当前主题色着色；普通重组不再重烘，只有尺寸/density/spacing/
+     seed 变化才重烘，颜色/alpha 变化只更新字段并重绘。
+   - DoorInk 改 data class；GlassDoorMenu 用 remember(ink) 留住 modifier 并用 key(dark)
+     只重建无状态背景 Canvas，不重建 Column/滚动/导航，也确保深浅切换换色。
+4. 主修复表述：移除了重组时的整屏/整门位图重烘 + 缩小失效范围 + 缓存邻近藤计算。
+   **没有 profiler/真机帧率测量**；档 3 每卡约 27 片多层叶的绘制成本仍在（没减叶/层）。
+5. 没改：ShiguangNavHost 未改，P8 四条转场 None 保持；没有给整棵导航树加 key；
+   没有引入后台轮询或新调度。
+
+二、主题、窗口与「半边阴阳屏」
+------------------------------
+1. 代码上可解释的三条：
+   - enableEdgeToEdge() 默认按系统深浅决定状态栏/导航栏图标；
+   - themes.xml 的 windowBackground 固定浅色 @color/paper，深色下转屏/重建、窗口 resize 时
+     Compose 未铺满处会露出浅色；
+   - MainActivity 的 DataStore 首帧初值总是 SYSTEM，显式主题会先闪一帧再跳回来。
+2. Theme.kt 新增 internal resolveDarkTheme(mode, systemDark) 与 shiguangBackgroundColor(dark)；
+   ShiguangTheme 调 SyncWindowTheme(dark, background)。P13LayerTest 断言 LIGHT/DARK 不受系统
+   影响、SYSTEM 跟随系统。
+3. 新增 ui/theme/WindowThemeSync.kt：
+   - SyncWindowTheme 在有效深浅变化时换窗口底色、设状态栏/导航栏图标深浅；
+   - API 29+ 同步 isNavigationBarContrastEnforced；API≤28 按应用深浅重设系统栏 scrim；
+   - 无 Activity/窗口时 no-op；applyWindowBackground 可单独用于首帧前。
+4. MainActivity 用 onSaveInstanceState/onCreate 在 lastThemeMode 间恢复，DataStore 首帧初值
+   不再总是 SYSTEM；首帧前按上次模式 + 系统深浅设窗口底色。分享/剪贴板/划词逻辑未动。
+5. 边界（必须说清）：
+   - 冷启动时系统在 onCreate 之前画的 starting window 仍是 themes.xml 的浅色底（要消除需
+     values-night 或更早同步偏好，本轮未做）。
+   - **「半边阴阳屏」没有真机复现，不宣称已定位/修好**；只修了代码上可解释的窗口底色/
+     系统栏图标/主题初值/缓存路径。
+   - 窗口同步目前没有 Robolectric 窗口属性断言（P13LayerTest 只测主题模式解析），真机必验
+     （第 79 项）。
+
+三、门、灯、铃
+--------------
+1. 门牌：
+   - DoorPlaque 高度 80dp → heightIn(min = 56.dp)；「拾光」16sp、「Menu」10sp（仍是打包的
+     LXGW WenKai 标题族）；
+   - drawHangingPlaque 不再画吊绳/挂钉/铜环，直接贴门的小黑板；
+   - 语义保留 contentDescription「门牌 拾光」、Text 的「拾光」「Menu」、四入口 tag/顺序/
+     点击/Role/滚动。
+   - 设计解释：按用户「保留一块小黑板、收窄高度、缩小字体、手写体」实现为贴门小黑板，
+     不是把字直接画在门板上。
+2. 把手：
+   - 按 dp 限幅的盾形黄铜背板（宽 14–20dp、高 ≤58dp）、圆轴座、水平杠杆、锁孔、落影；
+   - 不再被窄高抽屉拉成长黄条。
+3. 门玻璃：
+   - 删除每格径向圆光斑；
+   - 深色改整块连续纵向 + 横向暖光，并按每格铺满竖向渐变；
+   - 浅色高光收低；每格窗棂内压暗；3×4 窗格/木棂框架保留。
+4. 夜灯：
+   - halo 半径限制在 64×52dp 画布内，双层径向在边界前渐隐（去方形裁切）；
+   - 墙板改盾形竖牌；鹅颈从墙板内起笔并加圆形衔接座/铆钉；灯仍只呼吸不晃。
+5. 门铃：
+   - 上臂/下 S 撑重排，S 撑退回墙板侧不穿铃身；
+   - 铃悬点/朝向明确；钟舌上端藏进铃口，坠球降到唇沿下方（lipY + 0.081h），最后画金属
+     唇沿盖住舌根；
+   - 串珠 4 颗 + 流苏；摇铃仍绕悬点 520ms。
+6. 门上的藤蔓：20 片叶补叶柄接主藤。
+7. DoorInk 改 data class；公开函数签名/常量（DAY_BELL_ARM_Y、NIGHT_LANTERN_ROOF_Y、
+   NIGHT_LANTERN_CX）不变。
+
+四、藤蔓 / 爬山虎
+-----------------
+1. 覆盖档 1/2/3 的主藤经点列→短枝→叶柄→叶基连续；叶数仍 9/17/27、锚点/覆盖语义不变。
+2. drawIvyPeek 双藤在卡片顶/底边竖直切线对齐，3 叶叶柄落主藤；drawIvyTimelineVine 叶柄/
+   节点/卷须/光点取真实波形；drawIvyNode 加短竖藤/侧枝；drawGroupIvyCoverage 主藤合一 Path、
+   去每叶 List/迭代器等低风险优化；没有减叶数/层数。
+3. ItemRow / AxisScreen 未改；轴页水印叶未改（不是本次反馈的卡片藤蔓）。
+4. 风险：档 3 每卡约 27 片多层叶，滚动性能仍待真机（第 71/73 项、K75）；这次只解决
+   「叶没系到藤」的几何/视觉，不宣称帧率已好。
+
+五、兔子删除动画
+----------------
+1. 安全区：
+   - 新增 internal deleteStumpCenter 与常量 DELETE_STUMP_SIDE_SAFE_DP=44、
+     DELETE_STUMP_TOP_SAFE_DP=62、DELETE_STUMP_BOTTOM_SAFE_DP=24；
+   - 叠加 WindowInsets.safeDrawing（系统栏/刘海/瀑布屏）把树桩中心夹进安全区；
+   - 窄屏装不下安全区时退回可见区域中心（不把树桩夹到屏外）。
+   - 旧 clamp 只按 stumpW/2 + 4dp，没算兔耳/翻转扫掠/系统栏。
+2. STUCK 前 200ms 翻转从 cubicOut 改 cubicInOut（旧曲线在 100ms 时已转 158°，像瞬间倒立）；
+   阶段时长 620/600/420=1640ms、腿摆/蹬腿/ENTER 下沉淡出/先兔后桩遮挡都未变；API 签名/
+   旧字段全保留。
+3. P13LayerTest 覆盖四角安全区、密度换算、窄屏回退；真实刘海/手势条/窄屏仍待真机。
+
+六、鸟 / 乌鸦
+-------------
+1. BirdVisit.kt 从 Motion 拆出（纯函数口径/旧调用方不变）；PERIOD_MS 5 分钟→3 分钟
+   （OFFSET_MS=42s、STAY_MS=8s、FLIGHT_MS=640ms 不变；停栖占空比 8/180≈4.44%，含飞入/
+   飞离约 5.2%）。
+2. 源贴图 44×30→96×48，显示宽度 20dp→30dp（VISIT_BIRD_WIDTH_DP）；64×52dp 外框与停点公式
+   没改（深色乌鸦 1.6dp、浅色 0.04dp）。
+3. 乌鸦重画：连续头颈身、楔形长尾、厚长喙、锯齿喉羽、收拢翅、暖黄眼、三趾；以近黑为主 +
+   板岩反光；BODY_HEX/RIM_HEX/EYE_HEX 保留（P9 对比度测试仍 2.81/5.73/12.53、B−R=38）。
+   浅色小鸟仍圆头短喙。
+4. 语义、DoorbellBell 签名、testTag、与灯前后层次不变；**没有 z-order 真 bug**。用户说
+   「无乌鸦」的主因推断是旧贴图小 + 板岩蓝像蓝鸣禽，**不是真机确认**；3 分钟周期降低
+   「撞不上」的概率，但非要「首屏必来」。
+5. P13LayerTest 断言周期/停留/飞行、两张贴图 96×48、显示 30dp；P6/P8 只改注释里的 5→3 分钟。
+
+七、版本、构建、测试、lint
+--------------------------
+1. app/build.gradle.kts：versionCode = 5 / versionName = "1.3.0"；
+   ShiguangApp.APP_VERSION = "1.3.0"；scripts/build.ps1：$Version = '1.3.0'（保留 UTF-8 BOM
+   EF BB BF）。
+2. ShiguangDatabase：version 仍为 4，无库表变化、无新迁移。
+3. 测试：256 用例 / 0 失败 / 0 错误 / 0 跳过，22 套件。
+4. lint：:app:lintDebug --rerun-tasks → BUILD SUCCESSFUL，0 errors / 4 warnings
+   （AndroidGradlePluginVersion ×1、NewerVersionAvailable ×3，依赖新版本提示；中途新增的
+   UseKtx 已用 Int.toDrawable() 修掉）。
+5. 新增文件：core/design/BirdVisit.kt；ui/theme/WindowThemeSync.kt；
+   app/src/test/java/dev/lumen/note/P13LayerTest.kt。
+6. 改动（代码侧）：app/build.gradle.kts、ShiguangApp.kt、MainActivity.kt、Theme.kt、
+   DoorArt.kt、GlassDoorMenu.kt、PaperGrain.kt、VineArt.kt、Motion.kt、DeleteRabitOverlay.kt、
+   BirdSprite.kt、CrowSprite.kt、DoorbellBar.kt、TimelineScreen.kt、TimelineViewModel.kt、
+   scripts/build.ps1、P6LayerTest/P8UiTest（只改注释里的 5→3 分钟）。
+
+八、测试改动（22 套件 256 用例）
+-------------------------------
+1. 新增 P13LayerTest（4 条）：
+   - 兔子树桩中心在四角都留出安全区；
+   - 兔子树桩中心按密度换算并在窄屏退回安全区中心；
+   - P13 鸟彩蛋比旧版大且周期为三分钟（180000/8000/640、96×48、显示 30dp）；
+   - 显式深浅主题不受系统深浅影响（LIGHT/DARK/SYSTEM）。
+2. 旧 21 套件计数不变：P11LayerTest 19、P12UiTest 5 等；P6LayerTest/P8UiTest 只改注释里的
+   5→3 分钟。
+3. 合计 256 用例 0 失败 0 错误 0 跳过（22 套件）。
+   分布：CaptureLayer 37 / CategoryLayer 12 / DataLayer 11 / FetchPipeline 24 /
+   FetchRetry 9 / P0Skeleton 5 / P5Layer 20 / P6Layer 28 / P6Ui 7 / P7Layer 11 /
+   P7Ui 4 / P8Ui 1 / P9Data 9 / P9Layer 8 / P9Ui 6 / SnapshotStore 17 / UiRender 7 /
+   P11Data 6 / P11Layer 19 / P11Ui 6 / P12Ui 5 / P13Layer 4。
+
+九、本轮证据（2026-12-24 本机实测）
+---------------------------------
+- 测试：:app:testDebugUnitTest --rerun --no-build-cache → 256 用例 0 失败 0 错误 0 跳过
+  （22 套件；XML 内部 timestamp 2026-12-24T13:56:41.883Z .. 2026-12-24T13:57:02.647Z，即
+  本地 21:56–21:57）。
+- debug APK：dist/shiguang-1.3.0-debug.apk，51,654,735 B，落盘 2026-12-24 22:17:07，
+  sha256 2ecf5c43109e916f20a96a5c7ddb4fb8ddf161090bccd2ba122838be9487d319。
+- release APK（已签名）：dist/shiguang-1.3.0-release.apk，11,911,738 B，落盘
+  2026-12-24 22:00:13，sha256
+  e1352e1eaf52f32de46de62578ffae4bfb6bf947f3f268397dc64d3e3080bc62。
+- 验签：apksigner verify --print-certs → EXIT=0，Signer #1 certificate DN:
+  CN=Shiguang Release, O=Shiguang, C=CN；certificate SHA-256:
+  c53a6fd0c18250dc11a542869392bc0bb37222c1eedbd8cc1bd0b4758d9fd326（与 keystore 一致）；
+  certificate SHA-1: f3023cd2531aa9ca4a81adf3d4c6843fadcff0ae。
+- aapt2 badging：versionCode 5 / versionName 1.3.0；release 仍含 res/8G.ttf（13,110,528 B）
+  与 assets/fonts/ofl-lxgw-wenkai-tc.txt（4,390 B）。字体口径不变（单 Regular、无 Bold、
+  未子集化）。
+- lint：:app:lintDebug --rerun-tasks → BUILD SUCCESSFUL，0 errors / 4 warnings（依赖新版本
+  提示；UseKtx 已修）。
+- dist/SHA256SUMS.txt：8 行（1.3.0 debug/release 两包 + 1.2.0/1.1.0/1.0.0 六包）。
+- 文档：README、docs/00 §0/§1/代码地图/测试语义/§3/§4/§5/§6、docs/04 §14.2/§16.2/§17 相关段/
+  §18、docs/05 K69–K75（及 K46/K50/K61/K66/K67/K68 的 P13 补注）、
+  docs/DEVICE_TEST（有效 75 项 = 1–20、24–30、32–79）、docs/DEBUGGING（P13 现象）
+  均更新；meta/catalog.json 更新后 python meta/tools/index_docs.py --all 刷新指纹并重渲染
+  docs/DOCS-INDEX.md，--refs 校验 13 条一致。
+- 打包方式（由 lead 后续执行）：python meta/tools/pack_milestone.py --milestone P13；建议
+  连续两次打包 sha256 相同，--verify 通过。**本说明所在 zip 的字节/sha 以文件自身为准，
+  不写进本说明（自指）；docs/00 §0 与 README 不写死 P13 zip 的字节/sha。**
+- 本地 commit：**尚未做（P13 目前无 commit；由 lead 在文档完成后提交并回填 docs/00 §0）**。
+- 时序：最后一轮 app/src 测试改动在 21:56 跑完；22:17 出 debug；22:00 出 release；之后只改
+  文档、catalog、README、index 与本说明（不影响 APK）。
+
+十、本轮没有做的事（不要当成已做）
+----------------------------------
+1. 没有真机 / 模拟器（开发机侧）：所有 UI、手势、动画、字体显示、主题窗口、观感都只有纯
+   函数 / Robolectric 语义 / 构建验证；**真机有效 75 项（1–20、24–30、32–79）全部未执行**。
+   本轮用户反馈来自其装的 1.2.0，修复后的 1.3.0 尚未真机验证。
+2. 没有做变异检验。
+3. 没有运行 profiler / 没有真机帧率测量；性能结论是代码级失效范围分析。
+4. 「半边阴阳屏」没有真机复现、未定位；只修了窗口底色/系统栏/首帧主题初值/缓存路径；
+   冷启动 starting window 仍浅色。
+5. 「无乌鸦」主因是推断（旧贴图小 + 板岩蓝像蓝鸣禽），不是真机确认；没有 z-order 真 bug。
+6. 兔子安全区只有纯函数/常量测试；真实 insets、刘海、窄屏待真机。
+7. 窗口同步没有直接窗口属性测试（P13LayerTest 只测主题模式解析）；API 29+/≤28 分支待真机。
+8. 字体未改（单 Regular、无 Bold、未子集化）；档 3 每卡约 27 片叶的滚动帧率仍未知。
+9. 没有新数据库迁移；v3→v4 的真机升级仍按第 64 项未执行。
+10. P13 zip 与本地 commit 由 lead 后续完成；dist/ 里旧 APK/zip 未删，别当成本轮
+    产物。Jina/旧订阅快照/LLM 等 P11/P12 未落地项保持原样。
+
+十一、下一步
+------------
+1. 有设备：按 docs/DEVICE_TEST.md 做有效 75 项（1–20、24–30、32–79），先做 P13 的 73–79
+   （性能/刷新、门灯衔接、藤叶系藤、门牌/把手/布光、兔子安全区、乌鸦/鸟、半边阴阳屏），
+   再做 65–72（P12）与第 64 项（1.0.0 release → 1.1.0 → 1.2.0 → 1.3.0 的 v3→v4 链）。
+   把日期、设备、APK sha、通过/失败项、traceId 填回 §3，再回来改 docs/00「未验证」。
+2. 等 lead：提交 P13、回填 docs/00 §0 的 commit；打 dist/shiguang-P13.zip（包字节/sha 以文件
+   自身为准）。推送需新 token，不写进文件。
+3. 等用户拍板：字体是否子集化 / 是否加 Bold；Jina 是否要 API key/开关/超时提示；旧订阅
+   快照是否转 Markdown；旧网页快照 .html 兼容策略。没拍板前不擅自改口径。
+4. 后续主线仍是 LLM 集成；缓冲区「不进模型」的类型承诺见 docs/04 §16.1。

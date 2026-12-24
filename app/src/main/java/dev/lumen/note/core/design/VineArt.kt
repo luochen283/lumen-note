@@ -389,13 +389,13 @@ fun DrawScope.drawBostonIvyLeaf(
         moveTo(base.x, base.y)
         cubicTo(cx - r * 0.01f, cy + r * 0.75f, cx + r * 0.06f, cy + r * 0.88f, stemTip.x, stemTip.y)
     }
-    val tips = listOf(
-        Offset(cx - r * 0.78f, cy + r * 0.16f),
-        Offset(cx - r * 0.56f, cy - r * 0.45f),
-        Offset(cx, cy - r * 0.76f),
-        Offset(cx + r * 0.56f, cy - r * 0.45f),
-        Offset(cx + r * 0.78f, cy + r * 0.16f),
-    )
+    // 五个裂片尖直接落到局部变量：原来每片叶都先建一个 5 元素列表再遍历，
+    // 覆盖档 27 片叶时就是一帧 27 个列表 + 27 个迭代器；几何完全不变。
+    val tipL1 = Offset(cx - r * 0.78f, cy + r * 0.16f)
+    val tipL2 = Offset(cx - r * 0.56f, cy - r * 0.45f)
+    val tipC = Offset(cx, cy - r * 0.76f)
+    val tipR2 = Offset(cx + r * 0.56f, cy - r * 0.45f)
+    val tipR1 = Offset(cx + r * 0.78f, cy + r * 0.16f)
     val veinColor = stroke.copy(alpha = stroke.alpha * 0.62f)
     val twigColor = stroke.copy(alpha = stroke.alpha * 0.36f)
     val outlined = stroke.copy(alpha = stroke.alpha * 0.92f)
@@ -421,44 +421,40 @@ fun DrawScope.drawBostonIvyLeaf(
             style = Stroke(width = strokeWidth * 0.86f, cap = StrokeCap.Round),
         )
         // 主叶脉：从叶脉汇点射向五个裂片尖
-        tips.forEachIndexed { index, tip ->
-            drawLine(
-                color = veinColor,
-                start = hub,
-                end = tip,
-                strokeWidth = strokeWidth * if (index == 2) 0.64f else 0.50f,
-                cap = StrokeCap.Round,
-            )
-        }
+        drawLine(color = veinColor, start = hub, end = tipL1, strokeWidth = strokeWidth * 0.50f, cap = StrokeCap.Round)
+        drawLine(color = veinColor, start = hub, end = tipL2, strokeWidth = strokeWidth * 0.50f, cap = StrokeCap.Round)
+        drawLine(color = veinColor, start = hub, end = tipC, strokeWidth = strokeWidth * 0.64f, cap = StrokeCap.Round)
+        drawLine(color = veinColor, start = hub, end = tipR2, strokeWidth = strokeWidth * 0.50f, cap = StrokeCap.Round)
+        drawLine(color = veinColor, start = hub, end = tipR1, strokeWidth = strokeWidth * 0.50f, cap = StrokeCap.Round)
         // 大叶再加分叉细脉；小叶画了也看不清，干脆不加，避免糊成一团。
         // 只画朝叶外的那一侧（朝叶心的一侧会越过叶缘），保证不依赖 clip 也不会探出叶子。
         if (detail) {
-            tips.forEachIndexed { index, tip ->
-                if (index != 2) {
-                    val dx = tip.x - hub.x
-                    val dy = tip.y - hub.y
-                    val length = kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
-                    if (length > 0f) {
-                        val ux = dx / length
-                        val uy = dy / length
-                        val nx = -uy
-                        val ny = ux
-                        val sideSign = if (tip.x < center.x) -1f else 1f
-                        val mx = hub.x + dx * 0.55f
-                        val my = hub.y + dy * 0.55f
-                        val arm = r * 0.17f
-                        val forward = r * 0.11f
-                        drawLine(
-                            color = twigColor,
-                            start = Offset(mx, my),
-                            end = Offset(
-                                mx + sideSign * nx * arm + ux * forward,
-                                my + sideSign * ny * arm + uy * forward,
-                            ),
-                            strokeWidth = strokeWidth * 0.30f,
-                            cap = StrokeCap.Round,
-                        )
-                    }
+            // 顶裂不分叉，其余四裂各一条；大叶才需要，所以列表也只在 detail 分支里建。
+            val detailTips = listOf(tipL1, tipL2, tipR2, tipR1)
+            detailTips.forEach { tip ->
+                val dx = tip.x - hub.x
+                val dy = tip.y - hub.y
+                val length = kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                if (length > 0f) {
+                    val ux = dx / length
+                    val uy = dy / length
+                    val nx = -uy
+                    val ny = ux
+                    val sideSign = if (tip.x < center.x) -1f else 1f
+                    val mx = hub.x + dx * 0.55f
+                    val my = hub.y + dy * 0.55f
+                    val arm = r * 0.17f
+                    val forward = r * 0.11f
+                    drawLine(
+                        color = twigColor,
+                        start = Offset(mx, my),
+                        end = Offset(
+                            mx + sideSign * nx * arm + ux * forward,
+                            my + sideSign * ny * arm + uy * forward,
+                        ),
+                        strokeWidth = strokeWidth * 0.30f,
+                        cap = StrokeCap.Round,
+                    )
                 }
             }
         }
@@ -514,6 +510,8 @@ fun DrawScope.drawIvyNode(
  *
  * 主叶仍正立、压在文字正后方；左右两片小叶向外探出，右上再带一条小卷须，
  * 让「今天 / 09时」这类标签看起来是长在藤上的，而不是浮在一条线上。
+ * P13：节点自己也带一小段藤——竖段压在时间轴主藤上，两条短枝分别接到左右小叶的
+ * 叶柄末端，主叶的叶柄末端落在竖段下端；三片叶都不再悬空。叶数/位置/不透明度不变。
  * 三片叶都是低不透明度，文字仍读得清。
  */
 fun DrawScope.drawIvyNode(
@@ -526,9 +524,37 @@ fun DrawScope.drawIvyNode(
     highlight: Color,
 ) {
     if (radius <= 0f) return
+
+    val leftCenter = Offset(center.x - radius * 0.58f, center.y + radius * 0.10f)
+    val leftRadius = radius * 0.50f
+    val rightCenter = Offset(center.x + radius * 0.60f, center.y + radius * 0.08f)
+    val rightRadius = radius * 0.46f
+    val leftTip = ivyTipAt(leftCenter, leftRadius, -56f)
+    val rightTip = ivyTipAt(rightCenter, rightRadius, 60f)
+    val centerTip = ivyTipAt(center, radius, 0f)
+
+    // 短藤：竖段在标签中线，向下收束；左右各一条短枝到叶柄末端。
+    val stem = Path().apply {
+        moveTo(center.x, center.y + radius * 0.18f)
+        lineTo(center.x, center.y + radius * 0.90f)
+        quadraticTo(center.x, center.y + radius * 1.02f, centerTip.x, centerTip.y)
+        moveTo(center.x, leftTip.y)
+        quadraticTo(center.x - radius * 0.12f, center.y + radius * 0.32f, leftTip.x, leftTip.y)
+        moveTo(center.x, rightTip.y)
+        quadraticTo(center.x + radius * 0.12f, center.y + radius * 0.28f, rightTip.x, rightTip.y)
+    }
+    drawIvyStem(stem, stroke.copy(alpha = stroke.alpha * 0.85f), strokeWidth * 0.58f)
+    listOf(leftTip, rightTip, centerTip).forEach { point ->
+        drawCircle(
+            color = stroke.copy(alpha = stroke.alpha * 0.60f),
+            radius = strokeWidth * 0.55f,
+            center = point,
+        )
+    }
+
     drawBostonIvyLeaf(
-        center = Offset(center.x - radius * 0.58f, center.y + radius * 0.10f),
-        radius = radius * 0.50f,
+        center = leftCenter,
+        radius = leftRadius,
         rotationDeg = -56f,
         fill = fill.copy(alpha = fill.alpha * 0.72f),
         stroke = stroke.copy(alpha = stroke.alpha * 0.86f),
@@ -537,8 +563,8 @@ fun DrawScope.drawIvyNode(
         highlight = highlight,
     )
     drawBostonIvyLeaf(
-        center = Offset(center.x + radius * 0.60f, center.y + radius * 0.08f),
-        radius = radius * 0.46f,
+        center = rightCenter,
+        radius = rightRadius,
         rotationDeg = 60f,
         fill = fill.copy(alpha = fill.alpha * 0.66f),
         stroke = stroke.copy(alpha = stroke.alpha * 0.82f),
@@ -557,7 +583,7 @@ fun DrawScope.drawIvyNode(
         highlight = highlight,
     )
     drawIvyTendril(
-        start = Offset(center.x + radius * 0.58f, center.y + radius * 0.02f),
+        start = Offset(center.x, center.y + radius * 0.22f),
         reach = radius * 0.66f,
         lift = radius * 0.46f,
         dirX = 1f,
@@ -574,6 +600,10 @@ fun DrawScope.drawIvyNode(
  * 档 2：顶边左右两段藤、左上/右上角成簇，左右边各垂下一小段；
  * 档 3（Heavy Wrapping Border / Header Frame）：整条顶边成藤框，左右边各垂到快到底，
  * 叶沿顶边与两侧成簇分布，并有卷须和小光点。
+ *
+ * P13：每档都先有沿顶/左右边爬的连续主藤，再分短枝，叶柄末端落在枝端；叶数仍为
+ * 9/17/27，叶形与多层画法未改。为了叶柄能朝主藤长，叶的旋转角整体翻向卡内
+ * （顶边叶再外扩 8°）。
  *
  * 画在卡片上层但透明底、不接收指针；颜色由调用方给主题色，不写死。
  * [anchor] 为真（组锚点）时在右上角加一枚小果点，作为「这一篇先被选定」的安静提示。
@@ -617,10 +647,6 @@ fun DrawScope.drawGroupIvyCoverage(
     val safeLevel = level.coerceIn(1, 3)
     val u = 1.dp.toPx()
     val line = strokeWidth
-    val rBig = 7.5f * u
-    val rMid = 6.6f * u
-    val rSmall = 5.6f * u
-    val rTop = 6.9f * u
     val fillAlpha = when (safeLevel) {
         1 -> 0.28f
         2 -> 0.30f
@@ -628,217 +654,44 @@ fun DrawScope.drawGroupIvyCoverage(
     }
     val leafFill = color.copy(alpha = color.alpha * fillAlpha)
     val leafStroke = color.copy(alpha = color.alpha * 0.84f)
-    val topLeafY = { r: Float -> 1.15f * u + r * 0.80f }
-    val leaves = mutableListOf<IvyLeafSpec>()
-    val glints = mutableListOf<Offset>()
+    val plan = buildIvyCoverage(safeLevel, w, h, u)
+    val leaves = plan.leaves
+    val glints = plan.glints
 
-    when (safeLevel) {
-        1 -> {
-            val reach = w * 0.44f
-            val leftDrop = minOf(h * 0.34f, 40f * u)
-            val rightDrop = minOf(h * 0.28f, 32f * u)
-            val stem = Path().apply {
-                moveTo(0f, leftDrop)
-                cubicTo(2f * u, leftDrop * 0.55f, 0.4f * u, 9f * u, 2.4f * u, 4.6f * u)
-                quadraticTo(3.5f * u, 2.1f * u, 8.5f * u, 2.4f * u)
-                cubicTo(reach * 0.28f, 2.8f * u, reach * 0.44f, 6.6f * u, reach * 0.62f, 4.2f * u)
-                cubicTo(reach * 0.76f, 2.4f * u, reach * 0.88f, 5.4f * u, reach, 3.4f * u)
-            }
-            drawIvyStem(stem, color, line)
-            drawIvyTendril(
-                start = Offset(reach, 3.4f * u),
-                reach = 7.2f * u,
-                lift = 4.2f * u,
-                dirX = 1f,
-                dirY = 1f,
-                color = color.copy(alpha = color.alpha * 0.58f),
-                strokeWidth = line * 0.72f,
-            )
-            val right = Path().apply {
-                moveTo(w, 3.2f * u)
-                cubicTo(w - 3.6f * u, 5f * u, w - 0.8f * u, rightDrop * 0.5f, w - 2.2f * u, rightDrop)
-            }
-            drawIvyStem(right, color, line)
-            drawIvyTendril(
-                start = Offset(w - 2.2f * u, rightDrop),
-                reach = 5.8f * u,
-                lift = 3.4f * u,
-                dirX = -1f,
-                dirY = 1f,
-                color = color.copy(alpha = color.alpha * 0.56f),
-                strokeWidth = line * 0.66f,
-            )
+    // P13：先把连续主藤画完整，再从主藤分短小枝；小枝末端就是叶柄末端。
+    // 每片叶的叶心都由主藤锚点反推（ivyLeafFromAnchor），因此叶基→叶柄→小枝→主藤
+    // 是一条不断开的线；覆盖档 1/2/3 的叶数仍为 9/17/27。
+    val stemPath = Path()
+    plan.stems.forEach { stemPath.appendIvySmooth(it) }
+    drawIvyStem(stemPath, color, line)
 
-            leaves += IvyLeafSpec(Offset(rBig * 0.95f, topLeafY(rBig)), rBig, -34f)
-            leaves += IvyLeafSpec(Offset(w * 0.115f, topLeafY(rTop)), rTop, 38f)
-            leaves += IvyLeafSpec(Offset(w * 0.195f, topLeafY(rSmall)), rSmall, -18f, 0.94f)
-            leaves += IvyLeafSpec(Offset(w * 0.275f, topLeafY(rMid)), rMid, 42f, 0.96f)
-            leaves += IvyLeafSpec(Offset(w * 0.35f, topLeafY(rSmall)), rSmall, -26f, 0.90f)
-            leaves += IvyLeafSpec(Offset(rSmall * 0.82f, leftDrop * 0.48f), rSmall, -62f, 0.96f)
-            leaves += IvyLeafSpec(Offset(rMid * 0.80f, leftDrop * 0.82f), rMid, -88f, 0.92f)
-            leaves += IvyLeafSpec(Offset(w - rTop * 0.85f, topLeafY(rTop) + 1.6f * u), rTop, 34f, 0.96f)
-            leaves += IvyLeafSpec(Offset(w - rSmall * 0.85f, rightDrop * 0.78f), rSmall, 72f, 0.92f)
-
-            glints += Offset(w * 0.17f, 8.5f * u)
-            glints += Offset(w - 13f * u, 17f * u)
-        }
-
-        2 -> {
-            val reach = w * 0.62f
-            val leftDrop = minOf(h * 0.38f, 44f * u)
-            val rightDrop = minOf(h * 0.32f, 38f * u)
-            val leftStem = Path().apply {
-                moveTo(0f, leftDrop)
-                cubicTo(2f * u, leftDrop * 0.55f, 0.4f * u, 9f * u, 2.4f * u, 4.6f * u)
-                quadraticTo(3.5f * u, 2.1f * u, 8.5f * u, 2.4f * u)
-                cubicTo(reach * 0.28f, 2.8f * u, reach * 0.44f, 6.6f * u, reach * 0.62f, 4.2f * u)
-                cubicTo(reach * 0.76f, 2.4f * u, reach * 0.88f, 5.4f * u, reach, 3.4f * u)
-            }
-            drawIvyStem(leftStem, color, line)
-            drawIvyTendril(
-                start = Offset(reach, 3.4f * u),
-                reach = 7.0f * u,
-                lift = 4.2f * u,
-                dirX = 1f,
-                dirY = 1f,
-                color = color.copy(alpha = color.alpha * 0.58f),
-                strokeWidth = line * 0.72f,
-            )
-            drawIvyTendril(
-                start = Offset(2.6f * u, leftDrop * 0.64f),
-                reach = 5.6f * u,
-                lift = 3.2f * u,
-                dirX = 1f,
-                dirY = -1f,
-                color = color.copy(alpha = color.alpha * 0.50f),
-                strokeWidth = line * 0.62f,
-            )
-            val rightStem = Path().apply {
-                moveTo(w * 0.72f, 3.5f * u)
-                cubicTo(w * 0.82f, 2.2f * u, w * 0.92f, 6.2f * u, w - 8.5f * u, 2.5f * u)
-                quadraticTo(w - 3.5f * u, 2f * u, w - 2.6f * u, 5f * u)
-                cubicTo(w - 0.6f * u, 9f * u, w - 2f * u, rightDrop * 0.55f, w, rightDrop)
-            }
-            drawIvyStem(rightStem, color, line)
-            drawIvyTendril(
-                start = Offset(w - 2.8f * u, rightDrop * 0.62f),
-                reach = 5.6f * u,
-                lift = 3.2f * u,
-                dirX = -1f,
-                dirY = -1f,
-                color = color.copy(alpha = color.alpha * 0.50f),
-                strokeWidth = line * 0.62f,
-            )
-
-            leaves += IvyLeafSpec(Offset(rBig * 0.95f, topLeafY(rBig)), rBig, -34f)
-            leaves += IvyLeafSpec(Offset(w * 0.10f, topLeafY(rTop)), rTop, 34f)
-            leaves += IvyLeafSpec(Offset(w * 0.18f, topLeafY(rSmall)), rSmall, -16f)
-            leaves += IvyLeafSpec(Offset(w * 0.26f, topLeafY(rMid)), rMid, 38f)
-            leaves += IvyLeafSpec(Offset(w * 0.34f, topLeafY(rSmall)), rSmall, -22f)
-            leaves += IvyLeafSpec(Offset(w * 0.42f, topLeafY(rMid)), rMid, 30f)
-            leaves += IvyLeafSpec(Offset(w * 0.50f, topLeafY(rSmall)), rSmall, -28f)
-            leaves += IvyLeafSpec(Offset(w * 0.57f, topLeafY(rTop)), rTop, 14f)
-            leaves += IvyLeafSpec(Offset(w * 0.72f, topLeafY(rTop) + 0.6f * u), rTop, 46f)
-            leaves += IvyLeafSpec(Offset(w * 0.80f, topLeafY(rMid)), rMid, -18f)
-            leaves += IvyLeafSpec(Offset(w * 0.87f, topLeafY(rSmall)), rSmall, 32f)
-            leaves += IvyLeafSpec(Offset(w * 0.93f, topLeafY(rMid)), rMid, -28f)
-            leaves += IvyLeafSpec(Offset(w - rTop * 0.85f, topLeafY(rTop)), rTop, 44f)
-            leaves += IvyLeafSpec(Offset(rSmall * 0.82f, leftDrop * 0.46f), rSmall, -60f)
-            leaves += IvyLeafSpec(Offset(rMid * 0.80f, leftDrop * 0.82f), rMid, -88f)
-            leaves += IvyLeafSpec(Offset(w - rSmall * 0.86f, rightDrop * 0.48f), rSmall, 64f)
-            leaves += IvyLeafSpec(Offset(w - rMid * 0.82f, rightDrop * 0.82f), rMid, 78f)
-
-            glints += Offset(w * 0.14f, 9f * u)
-            glints += Offset(w * 0.36f, 10f * u)
-            glints += Offset(w * 0.64f, 7f * u)
-            glints += Offset(w - 14f * u, 20f * u)
-        }
-
-        else -> {
-            val leftDrop = minOf(h * 0.82f, h - 5f * u)
-            val rightDrop = minOf(h * 0.76f, h - 5f * u)
-            val stem = Path().apply {
-                moveTo(0f, leftDrop)
-                cubicTo(2f * u, leftDrop * 0.55f, 0.5f * u, 10f * u, 2.6f * u, 5f * u)
-                quadraticTo(3.8f * u, 2f * u, 8.5f * u, 2.4f * u)
-                cubicTo(w * 0.18f, 6.4f * u, w * 0.27f, 1.7f * u, w * 0.38f, 4f * u)
-                cubicTo(w * 0.48f, 6.2f * u, w * 0.56f, 1.8f * u, w * 0.66f, 4.1f * u)
-                cubicTo(w * 0.76f, 6.3f * u, w * 0.84f, 1.6f * u, w - 8.5f * u, 2.5f * u)
-                quadraticTo(w - 3.6f * u, 2f * u, w - 2.5f * u, 5f * u)
-                cubicTo(w - 0.6f * u, 10f * u, w - 2f * u, rightDrop * 0.55f, w, rightDrop)
-            }
-            drawIvyStem(stem, color, line)
-            drawIvyTendril(
-                start = Offset(w * 0.32f, topLeafY(rMid) + 2.4f * u),
-                reach = 7.2f * u,
-                lift = 4f * u,
-                dirX = 1f,
-                dirY = -1f,
-                color = color.copy(alpha = color.alpha * 0.58f),
-                strokeWidth = line * 0.72f,
-            )
-            drawIvyTendril(
-                start = Offset(3f * u, leftDrop * 0.50f),
-                reach = 5.8f * u,
-                lift = 3.4f * u,
-                dirX = 1f,
-                dirY = -1f,
-                color = color.copy(alpha = color.alpha * 0.52f),
-                strokeWidth = line * 0.64f,
-            )
-            drawIvyTendril(
-                start = Offset(w - 3f * u, rightDrop * 0.50f),
-                reach = 5.8f * u,
-                lift = 3.4f * u,
-                dirX = -1f,
-                dirY = -1f,
-                color = color.copy(alpha = color.alpha * 0.52f),
-                strokeWidth = line * 0.64f,
-            )
-
-            // 顶边：整条藤框（15 片叶）
-            leaves += IvyLeafSpec(Offset(rBig * 0.95f, topLeafY(rBig)), rBig, -32f)
-            leaves += IvyLeafSpec(Offset(w * 0.085f, topLeafY(rTop)), rTop, 34f)
-            leaves += IvyLeafSpec(Offset(w * 0.145f, topLeafY(rSmall)), rSmall, -14f)
-            leaves += IvyLeafSpec(Offset(w * 0.205f, topLeafY(rMid)), rMid, 42f)
-            leaves += IvyLeafSpec(Offset(w * 0.275f, topLeafY(rMid)), rMid, 28f)
-            leaves += IvyLeafSpec(Offset(w * 0.345f, topLeafY(rSmall)), rSmall, -20f)
-            leaves += IvyLeafSpec(Offset(w * 0.415f, topLeafY(rMid)), rMid, 38f)
-            leaves += IvyLeafSpec(Offset(w * 0.49f, topLeafY(rSmall)), rSmall, -26f)
-            leaves += IvyLeafSpec(Offset(w * 0.56f, topLeafY(rMid)), rMid, 18f)
-            leaves += IvyLeafSpec(Offset(w * 0.63f, topLeafY(rSmall)), rSmall, -34f)
-            leaves += IvyLeafSpec(Offset(w * 0.70f, topLeafY(rMid)), rMid, 42f)
-            leaves += IvyLeafSpec(Offset(w * 0.775f, topLeafY(rSmall)), rSmall, 10f)
-            leaves += IvyLeafSpec(Offset(w * 0.84f, topLeafY(rTop)), rTop, -26f)
-            leaves += IvyLeafSpec(Offset(w * 0.905f, topLeafY(rSmall)), rSmall, 40f)
-            leaves += IvyLeafSpec(Offset(w - rMid * 0.85f, topLeafY(rMid)), rMid, 46f)
-
-            // 左边：沿边下垂的 6 片叶（成簇、错落）
-            leaves += IvyLeafSpec(Offset(rSmall * 0.82f, leftDrop * 0.18f), rSmall, -56f)
-            leaves += IvyLeafSpec(Offset(rMid * 0.80f, leftDrop * 0.32f), rMid, -82f)
-            leaves += IvyLeafSpec(Offset(rSmall * 0.90f, leftDrop * 0.46f), rSmall, -100f)
-            leaves += IvyLeafSpec(Offset(rMid * 0.78f, leftDrop * 0.60f), rMid, -70f)
-            leaves += IvyLeafSpec(Offset(rSmall * 0.84f, leftDrop * 0.74f), rSmall, -88f)
-            leaves += IvyLeafSpec(Offset(rSmall * 0.78f, leftDrop * 0.88f), rSmall, -60f)
-
-            // 右边：同样沿边下垂，反向卷回
-            leaves += IvyLeafSpec(Offset(w - rSmall * 0.82f, rightDrop * 0.18f), rSmall, 56f)
-            leaves += IvyLeafSpec(Offset(w - rMid * 0.80f, rightDrop * 0.32f), rMid, 80f)
-            leaves += IvyLeafSpec(Offset(w - rSmall * 0.90f, rightDrop * 0.46f), rSmall, 100f)
-            leaves += IvyLeafSpec(Offset(w - rMid * 0.78f, rightDrop * 0.60f), rMid, 70f)
-            leaves += IvyLeafSpec(Offset(w - rSmall * 0.84f, rightDrop * 0.74f), rSmall, 88f)
-            leaves += IvyLeafSpec(Offset(w - rSmall * 0.78f, rightDrop * 0.88f), rSmall, 62f)
-
-            glints += Offset(w * 0.06f, 4.2f * u)
-            glints += Offset(w * 0.24f, 10f * u)
-            glints += Offset(w * 0.47f, 4f * u)
-            glints += Offset(w * 0.68f, 9f * u)
-            glints += Offset(w * 0.86f, 4.2f * u)
-            glints += Offset(3.4f * u, leftDrop * 0.44f)
-            glints += Offset(w - 3.6f * u, rightDrop * 0.56f)
-        }
+    plan.tendrils.forEach { tendril ->
+        drawIvyTendril(
+            start = tendril.start,
+            reach = tendril.reach,
+            lift = tendril.lift,
+            dirX = tendril.dirX,
+            dirY = tendril.dirY,
+            color = color.copy(alpha = color.alpha * tendril.alpha),
+            strokeWidth = line * tendril.width,
+        )
     }
 
+    val twigPath = Path()
+    var hasTwigs = false
+    leaves.forEach { leaf ->
+        val attach = leaf.attach
+        if (attach != null) {
+            val tip = ivyPetioleTip(leaf)
+            twigPath.moveTo(attach.x, attach.y)
+            twigPath.lineTo(tip.x, tip.y)
+            hasTwigs = true
+        }
+    }
+    if (hasTwigs) {
+        // 小枝比主藤略细；叶自身的叶柄在 drawBostonIvyLeaf 里继续接到小枝末端。
+        drawIvyStem(twigPath, color, line * 0.62f)
+    }
     // 叶子画在藤茎之上；半透明底色让底下的文字仍然可读。
     leaves.forEach { leaf ->
         val opacity = leaf.opacity
@@ -894,6 +747,9 @@ fun DrawScope.drawGroupIvyCoverage(
  * 1.1.1 起不只是单线 + 一片叶：弯曲的双线藤茎、2~3 片五裂叶和一条卷须全部收在卡片
  * 顶/底边 22dp 的带状区域里，叶柄短梗还能接回茎上。两张卡片的段隔着 8dp 间距相望，
  * 视觉上像同一根藤从卡片背后爬过去。尺寸是整卡，所以这里的 22dp 一定落在 View 内。
+ * P13：主藤/副藤在卡片边缘那一端改为竖直切线，上下相邻卡片的藤尖方向对接；
+ * 三片叶的叶柄末端分别落在主藤 44%（左大叶）/ 34%（右叶）/ 62%（小叶）处，
+ * 卷须从主藤 18% 处长出。
  * 3/5 参数版本都以 [color] 为基准；5 参数版本允许调用方另外传暗部色与高光色。
  */
 fun DrawScope.drawIvyPeek(downward: Boolean, color: Color, strokeWidth: Float) {
@@ -925,25 +781,28 @@ fun DrawScope.drawIvyPeek(
     val leafFill = color.copy(alpha = color.alpha * 0.28f)
     val leafStroke = color.copy(alpha = color.alpha * 0.86f)
 
-    // 主茎：从卡片内部弯向边缘，两端都回到中线，和相邻卡片的段接得上。
+    // P13：主藤在卡片边缘那一端做成竖直切线（第二个控制点的 x 回到中轴），
+    // 这样上下两张卡片隔着间距相望时，藤尖方向能对接，看起来是同一根藤穿过去。
+    val swing = minOf(4.5f * u, w * 0.12f)
+    val twinOffset = minOf(1.4f * u, w * 0.04f)
+    val mainStart = Offset(cx, innerY)
+    val mainC1 = Offset(cx + swing, innerY + dir * depth * 0.30f)
+    val mainC2 = Offset(cx, edgeY - dir * depth * 0.15f)
+    val mainEnd = Offset(cx, edgeY)
     val mainStem = Path().apply {
-        moveTo(cx, innerY)
-        cubicTo(
-            cx + 5f * u, innerY + dir * depth * 0.34f,
-            cx - 5f * u, innerY + dir * depth * 0.68f,
-            cx, edgeY,
-        )
+        moveTo(mainStart.x, mainStart.y)
+        cubicTo(mainC1.x, mainC1.y, mainC2.x, mainC2.y, mainEnd.x, mainEnd.y)
     }
     drawIvyStem(mainStem, color, strokeWidth)
 
-    // 第二股细藤：与主茎在中间交叉，形成缠绕的「双线」而不是永远平行的两根线。
+    // 第二股细藤：与主茎在中间交叉，端点仍在中轴旁的固定偏移上，跨间距也能对上。
+    val twinStart = Offset(cx + twinOffset, innerY)
+    val twinC1 = Offset(cx + twinOffset - swing * 0.95f, innerY + dir * depth * 0.30f)
+    val twinC2 = Offset(cx + twinOffset, edgeY - dir * depth * 0.15f)
+    val twinEnd = Offset(cx + twinOffset, edgeY)
     val twinStem = Path().apply {
-        moveTo(cx + 1.4f * u, innerY)
-        cubicTo(
-            cx + 6.2f * u, innerY + dir * depth * 0.30f,
-            cx - 3.6f * u, innerY + dir * depth * 0.70f,
-            cx + 1.4f * u, edgeY,
-        )
+        moveTo(twinStart.x, twinStart.y)
+        cubicTo(twinC1.x, twinC1.y, twinC2.x, twinC2.y, twinEnd.x, twinEnd.y)
     }
     drawPath(
         path = twinStem,
@@ -951,9 +810,21 @@ fun DrawScope.drawIvyPeek(
         style = Stroke(width = strokeWidth * 0.58f, cap = StrokeCap.Round),
     )
 
-    // 卷须：向上接时往上卷，向下接时往下垂；都在 22dp 带内。
+    // 三片叶：叶柄末端直接落在主藤上（大叶 44% / 右叶 34% / 小叶 62%），
+    // 不再把叶心随机摆到边缘。这个比例与旧 P12 叶心距边缘的深度基本对齐
+    // （C 最靠边、A 居中、B 最靠内），不会比旧版更深地压进卡片标题。
+    // 沿用原来的倾斜角与大小；叶尖仍朝卡片边缘外侧（向下接朝底边、向上接朝顶边），
+    // 叶柄则朝主藤收拢，不再悬空。
+    val anchorA = ivyCubicPoint(mainStart, mainC1, mainC2, mainEnd, 0.44f)
+    val anchorB = ivyCubicPoint(mainStart, mainC1, mainC2, mainEnd, 0.34f)
+    val anchorC = ivyCubicPoint(mainStart, mainC1, mainC2, mainEnd, 0.62f)
+    val leafA = ivyLeafFromAnchor(anchorA, 5f * u, if (downward) 244f else -64f, 1f, 0f)
+    val leafB = ivyLeafFromAnchor(anchorB, 4.2f * u, if (downward) 108f else 72f, 1f, 0f)
+    val leafC = ivyLeafFromAnchor(anchorC, 3f * u, if (downward) 215f else -35f, 1f, 0f)
+
+    // 卷须也从主藤上长出来（取主藤 18% 处），不再悬在带中央。
     drawIvyTendril(
-        start = Offset(cx + 0.9f * u, edgeY - dir * 16.4f * u),
+        start = ivyCubicPoint(mainStart, mainC1, mainC2, mainEnd, 0.18f),
         reach = 6.4f * u,
         lift = 4f * u,
         dirX = 1f,
@@ -962,18 +833,19 @@ fun DrawScope.drawIvyPeek(
         strokeWidth = strokeWidth * 0.64f,
     )
 
-    // 三片叶：以边缘为基准横向/纵向排开；向下接时绕水平镜像，方向保持自然。
-    val leafA = Offset(cx - 6.2f * u, edgeY - dir * 8.8f * u)
-    val leafB = Offset(cx + 5.2f * u, edgeY - dir * 11.8f * u)
-    val leafC = Offset(cx + 1.9f * u, edgeY - dir * 5f * u)
-    val rotA = if (downward) 244f else -64f
-    val rotB = if (downward) 108f else 72f
-    val rotC = if (downward) 215f else -35f
+    // 叶柄与主藤的交接点加一颗小藤节。
+    listOf(anchorA, anchorB, anchorC).forEach { point ->
+        drawCircle(
+            color = color.copy(alpha = color.alpha * 0.62f),
+            radius = strokeWidth * 0.55f,
+            center = point,
+        )
+    }
 
     drawBostonIvyLeaf(
-        center = leafC,
-        radius = 3f * u,
-        rotationDeg = rotC,
+        center = leafC.at,
+        radius = leafC.radius,
+        rotationDeg = leafC.rotation,
         fill = leafFill.copy(alpha = leafFill.alpha * 0.92f),
         stroke = leafStroke.copy(alpha = leafStroke.alpha * 0.92f),
         strokeWidth = strokeWidth * 0.62f,
@@ -981,9 +853,9 @@ fun DrawScope.drawIvyPeek(
         highlight = highlight,
     )
     drawBostonIvyLeaf(
-        center = leafA,
-        radius = 5f * u,
-        rotationDeg = rotA,
+        center = leafA.at,
+        radius = leafA.radius,
+        rotationDeg = leafA.rotation,
         fill = leafFill,
         stroke = leafStroke,
         strokeWidth = strokeWidth * 0.72f,
@@ -991,9 +863,9 @@ fun DrawScope.drawIvyPeek(
         highlight = highlight,
     )
     drawBostonIvyLeaf(
-        center = leafB,
-        radius = 4.2f * u,
-        rotationDeg = rotB,
+        center = leafB.at,
+        radius = leafB.radius,
+        rotationDeg = leafB.rotation,
         fill = leafFill,
         stroke = leafStroke,
         strokeWidth = strokeWidth * 0.70f,
@@ -1006,12 +878,17 @@ fun DrawScope.drawIvyPeek(
 // 1.1.1：公共小部件
 // =====================================================================
 
-/** 覆盖档里一片叶的规格；只为把「摆叶列表」与「按列表绘制」分开，不对外暴露。 */
+/** 一片叶的规格；覆盖档与相邻连接共用，只为把「摆叶列表」与「按列表绘制」分开，不对外暴露。 */
 private data class IvyLeafSpec(
     val at: Offset,
     val radius: Float,
     val rotation: Float,
     val opacity: Float = 1f,
+    /**
+     * P13：叶柄末端要接的主藤/短枝锚点。null 表示叶柄末端本身就直接落在藤上；
+     * 非 null 时由绘制方从 [attach] 画一小段枝到叶柄末端（ivyPetioleTip）。
+     */
+    val attach: Offset? = null,
 )
 
 /**
@@ -1105,6 +982,8 @@ private fun ivyTendrilPath(
  * 结构上仍由 `VineBucketRow` 在每一段自己的 `drawBehind` 里调用，[top] 从 `-2f` 开始、
  * [bottom] 到 `size.height + 2f`；主茎与副茎的端点都回到 x 轴上，相邻段首尾相接。
  * 叶长在藤茎两侧、但尽量收在卡片之间的中缝内（画在卡片下层，卡片内容不会被盖）。
+ * P13：叶柄末端、额外卷须和光点都改从主藤真实波形上取点（vineSpinePointAt），
+ * 主藤一摆也不会和叶脱开。
  *
  * 颜色全部由调用方从主题传入：[stemColor] 走 `onSurfaceVariant`，[leafFill] / [leafStroke]
  * 走 primary，[shade] 走 scrim，[highlight] / [accent] 走 secondary。
@@ -1168,7 +1047,7 @@ fun DrawScope.drawIvyTimelineVine(
         val t = if (tendrilCount == 1) 0.48f else if (i == 0) 0.37f else 0.64f
         val side = if (i % 2 == 0) 1f else -1f
         drawIvyTendril(
-            start = Offset(cx, top.y + usable * t),
+            start = vineSpinePointAt(top, bottom, safeWaves, amplitude, top.y + usable * t),
             reach = 6.6.dp.toPx(),
             lift = 4.2.dp.toPx(),
             dirX = side,
@@ -1189,19 +1068,13 @@ fun DrawScope.drawIvyTimelineVine(
         val t = if (leafCount == 1) 0.5f else i / (leafCount - 1).toFloat()
         val leafCenterY = firstY + (lastY - firstY) * t
         val side = if (i % 2 == 0) -1f else 1f
-        // 叶的倾斜角与对应正余弦（手写常量，避免在绘制热路径里做三角函数）。
+        // 叶的倾斜角与对应余弦（手写常量，避免在绘制热路径里做三角函数）。
         val tiltIndex = i % 4
         val tilt = when (tiltIndex) {
             0 -> 30f
             1 -> 44f
             2 -> 24f
             else -> 50f
-        }
-        val sinTilt = when (tiltIndex) {
-            0 -> 0.500f
-            1 -> 0.695f
-            2 -> 0.407f
-            else -> 0.766f
         }
         val cosTilt = when (tiltIndex) {
             0 -> 0.866f
@@ -1214,18 +1087,22 @@ fun DrawScope.drawIvyTimelineVine(
             1 -> rMid
             else -> rSmall
         }
-        // 让叶柄末端正好落在中轴上（叶心横向偏移 = 叶柄末端旋转后的反推）。
-        val leafCenter = Offset(cx + side * radius * 1.04f * sinTilt, leafCenterY)
-        val attachY = leafCenterY + radius * 1.04f * cosTilt
+        // P13：先把锚点落到真实的主藤波形上（不是中轴直线），再由锚点反推叶心，
+        // 叶柄末端与主藤重合；节点圆结也画在主藤上。此前锚点在中轴上，藤一摆就脱开。
+        val rotation = side * tilt
+        val anchorY = leafCenterY + radius * 1.04f * cosTilt
+        val anchor = vineSpinePointAt(top, bottom, safeWaves, amplitude, anchorY)
+        val tip = ivyPetioleTipOffset(radius, rotation)
+        val leafCenter = Offset(anchor.x - tip.x, anchor.y - tip.y)
         drawCircle(
             color = stemColor.copy(alpha = stemColor.alpha * 0.60f),
             radius = width * 0.58f,
-            center = Offset(cx, attachY),
+            center = anchor,
         )
         drawBostonIvyLeaf(
             center = leafCenter,
             radius = radius,
-            rotationDeg = side * tilt,
+            rotationDeg = rotation,
             fill = leafFill,
             stroke = leafStroke,
             strokeWidth = width * 0.56f,
@@ -1241,7 +1118,8 @@ fun DrawScope.drawIvyTimelineVine(
         val fractions = listOf(0.30f, 0.54f, 0.74f)
         fractions.forEachIndexed { index, fraction ->
             val xOffset = if (index % 2 == 0) -2.8.dp.toPx() else 2.8.dp.toPx()
-            val point = Offset(cx + xOffset, top.y + usable * fraction)
+            val stemPoint = vineSpinePointAt(top, bottom, safeWaves, amplitude, top.y + usable * fraction)
+            val point = Offset(stemPoint.x + xOffset, stemPoint.y)
             drawCircle(
                 color = accent.copy(alpha = accent.alpha * 0.12f),
                 radius = haloRadius,
@@ -1254,4 +1132,530 @@ fun DrawScope.drawIvyTimelineVine(
             )
         }
     }
+}
+
+
+// =====================================================================
+// P13：藤叶连接用的几何小工具（私有）
+// 公开函数签名全部保持原样；下面只被覆盖档 / 相邻连接 / 时间轴藤复用。
+// =====================================================================
+
+/** 叶柄末端相对叶心的偏移（与 drawBostonIvyLeaf 里叶柄曲线的终点严格同源）。 */
+private fun ivyPetioleTipOffset(radius: Float, rotationDeg: Float): Offset {
+    val s = Ease.shin(rotationDeg / 360f)
+    val c = Ease.shin(rotationDeg / 360f + 0.25f)
+    return Offset(
+        radius * (0.03f * c - 1.04f * s),
+        radius * (0.03f * s + 1.04f * c),
+    )
+}
+
+/** 以 [center] 为叶心，算叶柄末端落在哪。 */
+private fun ivyTipAt(center: Offset, radius: Float, rotationDeg: Float): Offset {
+    val tip = ivyPetioleTipOffset(radius, rotationDeg)
+    return Offset(center.x + tip.x, center.y + tip.y)
+}
+
+/**
+ * 先有主藤锚点，再反推叶心：叶柄末端 = [anchor]（[twigLength] 为 0），
+ * 或叶柄末端 = anchor 沿叶柄方向反退 [twigLength]（短枝末端，随后由短枝补上）。
+ * 这样叶基→叶柄→短枝→主藤始终是一条连续的线，不再把叶心随机丢到边缘。
+ */
+private fun ivyLeafFromAnchor(
+    anchor: Offset,
+    radius: Float,
+    rotationDeg: Float,
+    opacity: Float = 1f,
+    twigLength: Float = 0f,
+): IvyLeafSpec {
+    // 一次求 sin/cos，既算叶柄末端偏移也算叶柄方向；覆盖档 27 片叶时省一半三角近似调用。
+    val s = Ease.shin(rotationDeg / 360f)
+    val c = Ease.shin(rotationDeg / 360f + 0.25f)
+    val tipX = radius * (0.03f * c - 1.04f * s)
+    val tipY = radius * (0.03f * s + 1.04f * c)
+    val dirX = -s
+    val dirY = c
+    val center = Offset(
+        anchor.x - tipX - dirX * twigLength,
+        anchor.y - tipY - dirY * twigLength,
+    )
+    return IvyLeafSpec(
+        at = center,
+        radius = radius,
+        rotation = rotationDeg,
+        opacity = opacity,
+        attach = if (twigLength > 0f) anchor else null,
+    )
+}
+
+/**
+ * P13：顶边叶由 P12 的外向角翻成朝卡内，再额外外扩 8°。
+ * 外扩是为了把叶子的竖向高度收一点，避免叶尖压到卡片标题的第一行。
+ */
+private fun ivyInwardTopRotation(p12Rotation: Float): Float {
+    val flipped = p12Rotation + 180f
+    return if (flipped < 180f) flipped - 8f else flipped + 8f
+}
+
+/** 一片叶的叶柄末端（叶柄曲线终点）。 */
+private fun ivyPetioleTip(leaf: IvyLeafSpec): Offset = ivyTipAt(leaf.at, leaf.radius, leaf.rotation)
+
+/** 一片叶要接回的主藤/短枝点；没有短枝时就是叶柄末端本身。 */
+private fun ivyLeafStemPoint(leaf: IvyLeafSpec): Offset = leaf.attach ?: ivyPetioleTip(leaf)
+
+/** 沿点列画一条经过所有点的平滑三次曲线（Catmull-Rom 转 cubic）。 */
+private fun Path.appendIvySmooth(points: List<Offset>) {
+    if (points.isEmpty()) return
+    moveTo(points[0].x, points[0].y)
+    if (points.size < 2) return
+    for (i in 0 until (points.size - 1)) {
+        val p0 = if (i == 0) points[0] else points[i - 1]
+        val p1 = points[i]
+        val p2 = points[i + 1]
+        val p3 = if (i + 2 < points.size) points[i + 2] else points[points.size - 1]
+        cubicTo(
+            p1.x + (p2.x - p0.x) / 6f,
+            p1.y + (p2.y - p0.y) / 6f,
+            p2.x - (p3.x - p1.x) / 6f,
+            p2.y - (p3.y - p1.y) / 6f,
+            p2.x,
+            p2.y,
+        )
+    }
+}
+
+/** 三次贝塞尔在 [t] 处的点。 */
+private fun ivyCubicPoint(p0: Offset, p1: Offset, p2: Offset, p3: Offset, t: Float): Offset {
+    val mt = 1f - t
+    val b0 = mt * mt * mt
+    val b1 = 3f * mt * mt * t
+    val b2 = 3f * mt * t * t
+    val b3 = t * t * t
+    return Offset(
+        b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+        b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
+    )
+}
+
+/**
+ * 主藤（vineSpinePath 的波形）在 y 处的真实点。
+ *
+ * 每个波段的 y 控制点取 1/3、2/3，y(t) 与 t 几乎线性，所以 x(t) 可直接用三次式求；
+ * 时间轴的叶柄/卷须/光点都从这里取点，主藤一摆也不会脱开。
+ */
+private fun vineSpinePointAt(
+    top: Offset,
+    bottom: Offset,
+    waves: Int,
+    amplitude: Float,
+    y: Float,
+): Offset {
+    val safeWaves = waves.coerceAtLeast(1)
+    val usable = bottom.y - top.y
+    if (usable <= 0f) return Offset(top.x, y)
+    val stepY = usable / safeWaves
+    val raw = (y - top.y) / stepY
+    val waveIndex = raw.toInt().coerceIn(0, safeWaves - 1)
+    val t = (raw - waveIndex.toFloat()).coerceIn(0f, 1f)
+    val dir = if (waveIndex % 2 == 0) 1f else -1f
+    val x = top.x + amplitude * dir * 3f * t * (1f - t) * (1f - 2f * t)
+    return Offset(x, top.y + stepY * (waveIndex.toFloat() + t))
+}
+
+/** 覆盖档的一条卷须规格（颜色/线宽由调用方按比例乘）。 */
+private data class IvyTendrilSpec(
+    val start: Offset,
+    val reach: Float,
+    val lift: Float,
+    val dirX: Float,
+    val dirY: Float,
+    val alpha: Float,
+    val width: Float,
+)
+
+/** 覆盖档的骨架：主藤点列、叶（保持旧绘制顺序）、卷须与光点。 */
+private class IvyCoveragePlan {
+    val leaves = ArrayList<IvyLeafSpec>()
+    val stems = ArrayList<ArrayList<Offset>>()
+    val tendrils = ArrayList<IvyTendrilSpec>()
+    val glints = ArrayList<Offset>()
+}
+
+/**
+ * P13：覆盖档的骨架（纯几何，不绘制）。
+ *
+ * 先定一条沿卡片顶部/左右边爬的连续主藤，再把叶柄末端挂在主藤上，反推叶心；
+ * 每片叶再从锚点伸一小段枝（twigLength）到叶柄末端。覆盖档 1/2/3 的叶数保持
+ * 9/17/27，叶半径与透明度沿用 P12；旋转角整体翻向卡内，顶边叶再外扩 8° 以收竖向高度。
+ */
+private fun buildIvyCoverage(level: Int, w: Float, h: Float, u: Float): IvyCoveragePlan {
+    val plan = IvyCoveragePlan()
+    val rBig = 7.5f * u
+    val rMid = 6.6f * u
+    val rSmall = 5.6f * u
+    val rTop = 6.9f * u
+    val topBase = 2.1f * u
+    val topAmp = 0.7f * u
+    val sideInset = 1.6f * u
+    val sideAmp = 0.6f * u
+    val topTwig = 0.4f * u
+    val sideTwig = 0.8f * u
+
+    fun topY(x: Float): Float = topBase + topAmp * Ease.shin((x / w) * 2f)
+    fun leftX(y: Float): Float = sideInset + sideAmp * Ease.shin((y / h) * 1.5f)
+    fun rightX(y: Float): Float = w - sideInset - sideAmp * Ease.shin((y / h) * 1.5f)
+
+    val cornerY = topY(sideInset)
+    val leftCorner = Offset(leftX(cornerY), topY(leftX(cornerY)))
+    val rightCorner = Offset(rightX(cornerY), topY(rightX(cornerY)))
+
+    if (level == 1) {
+        val reach = w * 0.44f
+        val leftDrop = minOf(h * 0.34f, 40f * u)
+        val rightDrop = minOf(h * 0.28f, 32f * u)
+
+        val topXs = listOf(rBig * 0.95f, w * 0.115f, w * 0.195f, w * 0.275f, w * 0.35f)
+        val topRadii = listOf(rBig, rTop, rSmall, rMid, rSmall)
+        val topRotations = listOf(-34f, 38f, -18f, 42f, -26f)
+        val topOpacities = listOf(1f, 1f, 0.94f, 0.96f, 0.90f)
+        val topLeaves = ArrayList<IvyLeafSpec>()
+        for (i in 0 until topXs.size) {
+            val leaf = ivyLeafFromAnchor(
+                anchor = Offset(topXs[i], topY(topXs[i])),
+                radius = topRadii[i],
+                rotationDeg = ivyInwardTopRotation(topRotations[i]),
+                opacity = topOpacities[i],
+                twigLength = topTwig,
+            )
+            topLeaves += leaf
+            plan.leaves += leaf
+        }
+
+        val leftYs = listOf(leftDrop * 0.48f, leftDrop * 0.82f)
+        val leftRadii = listOf(rSmall, rMid)
+        val leftRotations = listOf(-62f, -88f)
+        val leftOpacities = listOf(0.96f, 0.92f)
+        val leftLeaves = ArrayList<IvyLeafSpec>()
+        for (i in 0 until leftYs.size) {
+            val y = leftYs[i]
+            val leaf = ivyLeafFromAnchor(
+                anchor = Offset(leftX(y), y),
+                radius = leftRadii[i],
+                rotationDeg = leftRotations[i] + 180f,
+                opacity = leftOpacities[i],
+                twigLength = sideTwig,
+            )
+            leftLeaves += leaf
+            plan.leaves += leaf
+        }
+
+        // 右上角那片挂在右上角主藤点上；右侧垂藤再从角上往下爬。
+        val rightTop = ivyLeafFromAnchor(
+            anchor = rightCorner,
+            radius = rTop,
+            rotationDeg = ivyInwardTopRotation(34f),
+            opacity = 0.96f,
+            twigLength = topTwig,
+        )
+        plan.leaves += rightTop
+        val rightSideY = rightDrop * 0.78f
+        val rightSide = ivyLeafFromAnchor(
+            anchor = Offset(rightX(rightSideY), rightSideY),
+            radius = rSmall,
+            rotationDeg = 72f + 180f,
+            opacity = 0.92f,
+            twigLength = sideTwig,
+        )
+        plan.leaves += rightSide
+
+        val leftPts = ArrayList<Offset>()
+        leftPts += Offset(leftX(leftDrop), leftDrop)
+        leftPts += ivyLeafStemPoint(leftLeaves[1])
+        leftPts += ivyLeafStemPoint(leftLeaves[0])
+        leftPts += leftCorner
+        for (i in 0 until topLeaves.size) leftPts += ivyLeafStemPoint(topLeaves[i])
+        val leftEnd = Offset(reach, topY(reach))
+        leftPts += leftEnd
+        plan.stems += leftPts
+
+        val rightPts = ArrayList<Offset>()
+        rightPts += Offset(rightCorner.x, maxOf(0f, rightCorner.y - 1.4f * u))
+        rightPts += rightCorner
+        rightPts += ivyLeafStemPoint(rightSide)
+        val rightEnd = Offset(rightX(rightDrop), rightDrop)
+        rightPts += rightEnd
+        plan.stems += rightPts
+
+        plan.glints += ivyLeafStemPoint(topLeaves[1])
+        plan.glints += ivyLeafStemPoint(rightSide)
+        plan.tendrils += IvyTendrilSpec(
+            start = leftEnd,
+            reach = 7.2f * u,
+            lift = 4.2f * u,
+            dirX = 1f,
+            dirY = 1f,
+            alpha = 0.58f,
+            width = 0.72f,
+        )
+        plan.tendrils += IvyTendrilSpec(
+            start = rightEnd,
+            reach = 5.8f * u,
+            lift = 3.4f * u,
+            dirX = -1f,
+            dirY = 1f,
+            alpha = 0.56f,
+            width = 0.66f,
+        )
+        return plan
+    }
+
+    if (level == 2) {
+        val reach = w * 0.62f
+        val leftDrop = minOf(h * 0.38f, 44f * u)
+        val rightDrop = minOf(h * 0.32f, 38f * u)
+
+        val topXs = listOf(
+            rBig * 0.95f, w * 0.10f, w * 0.18f, w * 0.26f, w * 0.34f,
+            w * 0.42f, w * 0.50f, w * 0.57f, w * 0.72f, w * 0.80f,
+            w * 0.87f, w * 0.93f, w - rTop * 0.85f,
+        )
+        val topRadii = listOf(
+            rBig, rTop, rSmall, rMid, rSmall, rMid, rSmall, rTop,
+            rTop, rMid, rSmall, rMid, rTop,
+        )
+        val topRotations = listOf(
+            -34f, 34f, -16f, 38f, -22f, 30f, -28f, 14f,
+            46f, -18f, 32f, -28f, 44f,
+        )
+        val topLeaves = ArrayList<IvyLeafSpec>()
+        for (i in 0 until topXs.size) {
+            val leaf = ivyLeafFromAnchor(
+                anchor = Offset(topXs[i], topY(topXs[i])),
+                radius = topRadii[i],
+                rotationDeg = ivyInwardTopRotation(topRotations[i]),
+                opacity = 1f,
+                twigLength = topTwig,
+            )
+            topLeaves += leaf
+            plan.leaves += leaf
+        }
+
+        val leftYs = listOf(leftDrop * 0.46f, leftDrop * 0.82f)
+        val leftRadii = listOf(rSmall, rMid)
+        val leftRotations = listOf(-60f, -88f)
+        val leftLeaves = ArrayList<IvyLeafSpec>()
+        for (i in 0 until leftYs.size) {
+            val y = leftYs[i]
+            val leaf = ivyLeafFromAnchor(
+                anchor = Offset(leftX(y), y),
+                radius = leftRadii[i],
+                rotationDeg = leftRotations[i] + 180f,
+                opacity = 1f,
+                twigLength = sideTwig,
+            )
+            leftLeaves += leaf
+            plan.leaves += leaf
+        }
+
+        val rightYs = listOf(rightDrop * 0.48f, rightDrop * 0.82f)
+        val rightRadii = listOf(rSmall, rMid)
+        val rightRotations = listOf(64f, 78f)
+        val rightLeaves = ArrayList<IvyLeafSpec>()
+        for (i in 0 until rightYs.size) {
+            val y = rightYs[i]
+            val leaf = ivyLeafFromAnchor(
+                anchor = Offset(rightX(y), y),
+                radius = rightRadii[i],
+                rotationDeg = rightRotations[i] + 180f,
+                opacity = 1f,
+                twigLength = sideTwig,
+            )
+            rightLeaves += leaf
+            plan.leaves += leaf
+        }
+
+        val leftTendrilY = leftDrop * 0.64f
+        val leftTendril = Offset(leftX(leftTendrilY), leftTendrilY)
+        val leftPts = ArrayList<Offset>()
+        leftPts += Offset(leftX(leftDrop), leftDrop)
+        for (j in 0 until 2) {
+            leftPts += ivyLeafStemPoint(leftLeaves[1 - j])
+            if (j == 0) leftPts += leftTendril
+        }
+        leftPts += leftCorner
+        for (i in 0 until 8) leftPts += ivyLeafStemPoint(topLeaves[i])
+        val leftEnd = Offset(reach, topY(reach))
+        leftPts += leftEnd
+        plan.stems += leftPts
+
+        val rightPts = ArrayList<Offset>()
+        rightPts += Offset(w * 0.70f, topY(w * 0.70f))
+        for (i in 8 until 13) rightPts += ivyLeafStemPoint(topLeaves[i])
+        rightPts += rightCorner
+        val rightTendrilY = rightDrop * 0.62f
+        val rightTendril = Offset(rightX(rightTendrilY), rightTendrilY)
+        for (j in 0 until 2) {
+            rightPts += ivyLeafStemPoint(rightLeaves[j])
+            if (j == 0) rightPts += rightTendril
+        }
+        val rightEnd = Offset(rightX(rightDrop), rightDrop)
+        rightPts += rightEnd
+        plan.stems += rightPts
+
+        plan.glints += ivyLeafStemPoint(topLeaves[2])
+        plan.glints += ivyLeafStemPoint(topLeaves[5])
+        plan.glints += ivyLeafStemPoint(topLeaves[10])
+        plan.glints += ivyLeafStemPoint(rightLeaves[0])
+        plan.tendrils += IvyTendrilSpec(
+            start = leftEnd,
+            reach = 7.0f * u,
+            lift = 4.2f * u,
+            dirX = 1f,
+            dirY = 1f,
+            alpha = 0.58f,
+            width = 0.72f,
+        )
+        plan.tendrils += IvyTendrilSpec(
+            start = leftTendril,
+            reach = 5.6f * u,
+            lift = 3.2f * u,
+            dirX = 1f,
+            dirY = -1f,
+            alpha = 0.50f,
+            width = 0.62f,
+        )
+        plan.tendrils += IvyTendrilSpec(
+            start = rightTendril,
+            reach = 5.6f * u,
+            lift = 3.2f * u,
+            dirX = -1f,
+            dirY = -1f,
+            alpha = 0.50f,
+            width = 0.62f,
+        )
+        return plan
+    }
+
+    // level 3：整条顶边 + 左右垂到接近底部的一根连续藤。
+    val leftDrop = minOf(h * 0.82f, h - 5f * u)
+    val rightDrop = minOf(h * 0.76f, h - 5f * u)
+
+    val topXs = listOf(
+        rBig * 0.95f, w * 0.085f, w * 0.145f, w * 0.205f, w * 0.275f,
+        w * 0.345f, w * 0.415f, w * 0.49f, w * 0.56f, w * 0.63f,
+        w * 0.70f, w * 0.775f, w * 0.84f, w * 0.905f, w - rMid * 0.85f,
+    )
+    val topRadii = listOf(
+        rBig, rTop, rSmall, rMid, rMid, rSmall, rMid, rSmall, rMid, rSmall,
+        rMid, rSmall, rTop, rSmall, rMid,
+    )
+    val topRotations = listOf(
+        -32f, 34f, -14f, 42f, 28f, -20f, 38f, -26f, 18f, -34f,
+        42f, 10f, -26f, 40f, 46f,
+    )
+    val topLeaves = ArrayList<IvyLeafSpec>()
+    for (i in 0 until topXs.size) {
+        val leaf = ivyLeafFromAnchor(
+            anchor = Offset(topXs[i], topY(topXs[i])),
+            radius = topRadii[i],
+            rotationDeg = ivyInwardTopRotation(topRotations[i]),
+            opacity = 1f,
+            twigLength = topTwig,
+        )
+        topLeaves += leaf
+        plan.leaves += leaf
+    }
+
+    val sideFractions = listOf(0.18f, 0.32f, 0.46f, 0.60f, 0.74f, 0.88f)
+    val sideRadii = listOf(rSmall, rMid, rSmall, rMid, rSmall, rSmall)
+    val leftRotations = listOf(-56f, -82f, -100f, -70f, -88f, -60f)
+    val rightRotations = listOf(56f, 80f, 100f, 70f, 88f, 62f)
+    val leftLeaves = ArrayList<IvyLeafSpec>()
+    for (i in 0 until sideFractions.size) {
+        val y = leftDrop * sideFractions[i]
+        val leaf = ivyLeafFromAnchor(
+            anchor = Offset(leftX(y), y),
+            radius = sideRadii[i],
+            rotationDeg = leftRotations[i] + 180f,
+            opacity = 1f,
+            twigLength = sideTwig,
+        )
+        leftLeaves += leaf
+        plan.leaves += leaf
+    }
+    val rightLeaves = ArrayList<IvyLeafSpec>()
+    for (i in 0 until sideFractions.size) {
+        val y = rightDrop * sideFractions[i]
+        val leaf = ivyLeafFromAnchor(
+            anchor = Offset(rightX(y), y),
+            radius = sideRadii[i],
+            rotationDeg = rightRotations[i] + 180f,
+            opacity = 1f,
+            twigLength = sideTwig,
+        )
+        rightLeaves += leaf
+        plan.leaves += leaf
+    }
+
+    val pts = ArrayList<Offset>()
+    pts += Offset(leftX(leftDrop), leftDrop)
+    val leftTendrilY = leftDrop * 0.50f
+    val leftTendril = Offset(leftX(leftTendrilY), leftTendrilY)
+    for (j in 0 until 6) {
+        pts += ivyLeafStemPoint(leftLeaves[5 - j])
+        if (j == 2) pts += leftTendril
+    }
+    pts += leftCorner
+    val topTendrilX = w * 0.32f
+    val topTendril = Offset(topTendrilX, topY(topTendrilX))
+    for (i in 0 until topLeaves.size) {
+        pts += ivyLeafStemPoint(topLeaves[i])
+        if (i == 4) pts += topTendril
+    }
+    pts += rightCorner
+    val rightTendrilY = rightDrop * 0.50f
+    val rightTendril = Offset(rightX(rightTendrilY), rightTendrilY)
+    for (j in 0 until 6) {
+        pts += ivyLeafStemPoint(rightLeaves[j])
+        if (j == 2) pts += rightTendril
+    }
+    val rightEnd = Offset(rightX(rightDrop), rightDrop)
+    pts += rightEnd
+    plan.stems += pts
+
+    plan.glints += ivyLeafStemPoint(topLeaves[2])
+    plan.glints += ivyLeafStemPoint(topLeaves[5])
+    plan.glints += ivyLeafStemPoint(topLeaves[8])
+    plan.glints += ivyLeafStemPoint(topLeaves[11])
+    plan.glints += ivyLeafStemPoint(topLeaves[14])
+    plan.glints += ivyLeafStemPoint(leftLeaves[2])
+    plan.glints += ivyLeafStemPoint(rightLeaves[3])
+    plan.tendrils += IvyTendrilSpec(
+        start = topTendril,
+        reach = 7.2f * u,
+        lift = 4.0f * u,
+        dirX = 1f,
+        dirY = -1f,
+        alpha = 0.58f,
+        width = 0.72f,
+    )
+    plan.tendrils += IvyTendrilSpec(
+        start = leftTendril,
+        reach = 5.8f * u,
+        lift = 3.4f * u,
+        dirX = 1f,
+        dirY = -1f,
+        alpha = 0.52f,
+        width = 0.64f,
+    )
+    plan.tendrils += IvyTendrilSpec(
+        start = rightTendril,
+        reach = 5.8f * u,
+        lift = 3.4f * u,
+        dirX = -1f,
+        dirY = -1f,
+        alpha = 0.52f,
+        width = 0.64f,
+    )
+    return plan
 }

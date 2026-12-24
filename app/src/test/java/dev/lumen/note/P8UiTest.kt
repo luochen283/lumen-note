@@ -45,7 +45,7 @@ class P8UiTest {
         compose.mainClock.advanceTimeBy(1000)
 
         // 用 testTag 点铃铛，不要用 contentDescription「打开菜单」：鸟落下的窗口里
-        // 它会变成「打开菜单（轴上有只鸟）」→ 精确匹配找不到（K46，实测撞上 5 分钟周期里那 8 秒）。
+        // 它会变成「打开菜单（轴上有只鸟）」→ 精确匹配找不到（K46；P13 周期缩为 3 分钟里那 8 秒）。
         compose.onNodeWithTag(DOORBELL_BELL_TAG).performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithContentDescription("时光轴").performClick()

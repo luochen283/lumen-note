@@ -42,6 +42,14 @@ import kotlinx.coroutines.delay
 const val DOORBELL_BELL_TAG = "doorbell-bell"
 
 /**
+ * 访客（浅色小鸟 / 深色乌鸦）的显示宽度（dp）。两张贴图都是 96×48（2:1），
+ * 所以高度只有一半——P13 从 20dp 放大到 30dp，是靠「拉长」而不是「拉高」，
+ * 这样 64×52dp 的画布里，浅色托架上沿（0.27h≈14dp）和深色灯顶（0.30h≈15.6dp）
+ * 的停点都还放得下 15dp 高的整只鸟：头顶到画布上沿仍有一截透明留白。
+ */
+internal const val VISIT_BIRD_WIDTH_DP = 30f
+
+/**
  * 顶栏左上角的「轴 + 铃」——左侧玻璃门菜单的入口（P7）。
  *
  * 用户第二轮反馈：「这里需要放到左边绿色框框住的地方。只露一个轴和铃铛就行」。
@@ -60,6 +68,11 @@ const val DOORBELL_BELL_TAG = "doorbell-bell"
  *   呼吸只改暖光的 alpha 与半径，灯的位置不动。
  *
  * 时间全部由纯函数算；`nowMillis` 由顶栏按 [BirdVisit.nextClockDelayMs] 送来（飞行时密帧，平时省电）。
+ *
+ * P13：两张访客贴图从 44×30 重画为 96×48，显示宽度 20dp → 30dp（[VISIT_BIRD_WIDTH_DP]），
+ * 64×52dp 的外框不动、停点不动、绘制顺序（灯/铃 → 鸟）不动。深色的乌鸦不再通体板岩蓝，
+ * 改成近黑鸦体 + 板岩色反光 + 暖黄眼（见 [CrowSprite]）；浅色小鸟仍是圆头短喙的小鸣禽
+ * （见 [BirdSprite]）。
  */
 @Composable
 fun DoorbellBell(
@@ -161,9 +174,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVisitBird(
 ) {
     if (!pose.visibel || pose.alpha <= 0f) return
     val sprite = if (dark) CrowSprite.image() else BirdSprite.image()
-    val dstW = 20.dp.toPx().toInt()
+    val dstW = VISIT_BIRD_WIDTH_DP.dp.toPx().roundToInt()
     val dstH = (dstW * sprite.height) / sprite.width
     // 停点：深色在灯顶盖上沿（乌鸦），浅色在墙座伸出的托架上沿（小鸟）。
+    // 贴图 96×48 → dstH=15dp；两种停点都在 52dp 高画布内（浅色 0.27h≈14dp，
+    // 深色 0.30h≈15.6dp），可见的鸟身上缘距画布顶还有 1dp 以上透明留白。
     val rodY = h * (if (dark) NIGHT_LANTERN_ROOF_Y else DAY_BELL_ARM_Y)
     val perchX = if (dark) {
         w * NIGHT_LANTERN_CX - dstW / 2f

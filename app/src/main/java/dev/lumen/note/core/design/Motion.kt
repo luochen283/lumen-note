@@ -337,9 +337,13 @@ object Motion {
     /**
      * STUCK：钻入桩口后卡住，后半身（屁股/尾巴/两只后腿/部分外套）露在桩外蹬腿。
      *
-     * 前 200ms 用 cubicOut 从跑姿 8° 翻成 180°（头下尾上，树桩前层盖住头/前半），
-     * 之后保持卡住；kick 用正弦左右交替（5 个周期 / 600ms），并渐强到满幅。
+     * 前 200ms 用 cubicInOut 从跑姿 8° 翻成 180°（头下尾上，树桩前层盖住头/前半），
+     * 之后保持卡住；kick 用正弦左右交替（整段 600ms 5 个周期，前 200ms 渐强到满幅）。
      * 身体另加 ±4.5° 的轻微摇晃与沿朝向的前后拉扯（两端归零，和 RUN/ENTER 接缝）。
+     *
+     * 翻转为什么用 cubicInOut 而不是先前的 cubicOut：cubicOut 在 100ms 时就已转过
+     * 158°（4 帧左右），看起来像原地瞬间倒立；cubicInOut 把 172° 摊到完整 200ms，
+     * 起止速度都收住，既保留「被拽进桩口」的加速感，也让人看清是钻进去而不是直接消失。
      */
     private fun rabitStuckPose(
         localMs: Long,
@@ -351,7 +355,7 @@ object Motion {
         val p = Ease.clamp01(localMs.toFloat() / RABIT_STUCK_MS.toFloat())
         val diveFraction = RABIT_STUCK_DIVE_MS.toFloat() / RABIT_STUCK_MS.toFloat()
         val inDive = Ease.clamp01(p / diveFraction)
-        val dive = Ease.cubicOut(inDive)
+        val dive = Ease.cubicInOut(inDive)
         val tiltMag = 8f + (180f - 8f) * dive
         val kickAmp = Ease.quadOut(inDive)
         val kick = kickAmp * Ease.shin(p * RABIT_STUCK_KICK_CYCLES)
@@ -422,93 +426,5 @@ object Motion {
     ): RabitPose {
         val t = Ease.clamp01(t01)
         return rabitPoseAt((t * RABIT_TOTAL_MS.toFloat()).toLong(), fromX, fromY, toX, toY, heigh)
-    }
-}
-
-/**
- * 时间轴/鸟的「随时间变化」纯函数。
- *
- * 原来 `BirdVisit.perchAt` 是一个布尔窗口：窗口开的一瞬间鸟整只出现、关的一瞬间整只消失。
- * 用户第七轮直接点名：**「那两只鸟不能直接就没了，得是飞过去要么飞过来，不能直接消失」**。
- * 所以把「在不在」扩成「在哪种状态、进行到几成」：
- * - 窗口前 640ms：飞入（从左上方弧线落到轴/灯上）；
- * - 窗口内 8 秒：停在棲上；
- * - 窗口后 640ms：飞离（向右上方飞走）。
- * `perchAt` 仍只在「停着」时为真，所以 P9 的语义测试（「灯上停着乌鸦 / 轴上有只鸟」）
- * 只会在真正停住时才为真，不会被飞行姿态误报成「停着」。
- */
-enum class BirdMood {
-    ABSENT,
-    FLING_IN,
-    PERCHED,
-    FLING_OUT,
-}
-
-/** [progress] 仅在飞行态有意义：0 = 刚起飞/刚到画面边，1 = 到点/离开。 */
-data class BirdPose(
-    val mood: BirdMood,
-    val progress: Float = 0f,
-    /** 0 = 完全看不见，1 = 完整。飞行里按曲线淡入淡出。 */
-    val alpha: Float = 0f,
-) {
-    val perching: Boolean get() = mood == BirdMood.PERCHED
-    val visibel: Boolean get() = mood != BirdMood.ABSENT
-}
-
-object BirdVisit {
-
-    const val PERIOD_MS = 5 * 60_000L
-    const val OFFSET_MS = 42_000L
-    const val STAY_MS = 8_000L
-
-    /** 飞入/飞离各取 [Motion.BIRD_FLIGHT_MS]。 */
-    const val FLIGHT_MS = Motion.BIRD_FLIGHT_MS
-
-    fun perchAt(nowMillis: Long): Boolean = poseAt(nowMillis).mood == BirdMood.PERCHED
-
-    fun poseAt(nowMillis: Long): BirdPose {
-        val phase = Math.floorMod(nowMillis, PERIOD_MS)
-        val inStart = OFFSET_MS - FLIGHT_MS
-        val outEnd = OFFSET_MS + STAY_MS + FLIGHT_MS
-        return when {
-            phase < inStart || phase >= outEnd -> BirdPose(BirdMood.ABSENT, 0f, 0f)
-            phase < OFFSET_MS -> {
-                val p = (phase - inStart).toFloat() / FLIGHT_MS.toFloat()
-                BirdPose(BirdMood.FLING_IN, p, Ease.cubicOut(p))
-            }
-            phase < OFFSET_MS + STAY_MS -> BirdPose(BirdMood.PERCHED, 1f, 1f)
-            else -> {
-                val p = (phase - OFFSET_MS - STAY_MS).toFloat() / FLIGHT_MS.toFloat()
-                BirdPose(BirdMood.FLING_OUT, p, 1f - Ease.quadIn(p))
-            }
-        }
-    }
-
-    /**
-     * 下一次需要重画的间隔（毫秒）：飞行中 40ms 一帧（25fps），平时最多 1 秒，
-     * 但会**卡在下一个阶段边界之前**醒来——否则「停 8 秒」期间按 1 秒一跳，
-     * 末尾最多晚 1 秒才开始飞离（飞行本身只有 640ms，会像「飞一下就没了」）。
-     *
-     * 为什么飞行之外不一直 60fps：鸟在场只占 2.7% 的时间，而且停着时画布不需要重画；
-     * 灯呼吸由 DoorbellBell 自己按 50ms 更新，不靠顶栏整屏重组。
-     */
-    fun nextClockDelayMs(nowMillis: Long, extraAnimat: Boolean = false): Long {
-        if (extraAnimat) return 40L
-        val phase = Math.floorMod(nowMillis, PERIOD_MS)
-        val inStart = OFFSET_MS - FLIGHT_MS
-        val outStart = OFFSET_MS + STAY_MS
-        val outEnd = outStart + FLIGHT_MS
-        val wait = when {
-            phase < inStart -> inStart - phase
-            phase < OFFSET_MS -> 40L
-            phase < outStart -> outStart - phase
-            phase < outEnd -> 40L
-            else -> PERIOD_MS - phase + inStart
-        }
-        return when {
-            wait < 1L -> 1L
-            wait > 1_000L -> 1_000L
-            else -> wait
-        }
     }
 }

@@ -177,18 +177,10 @@ fun TimelineScreen(
         }
     }
 
-    /**
-     * 门铃上的鸟按 [BirdVisit.nextClockDelayMs] 更新：飞行中 25fps（40ms），
-     * 停着/不在时最多 1 秒一次且卡在下一阶段边界醒来——不再固定 1 秒导致飞离晚一拍。
-     */
-    var doorbellClock by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            doorbellClock = now
-            delay(BirdVisit.nextClockDelayMs(now))
-        }
-    }
+    // 门铃/鸟的时钟已下沉到顶栏里的独立叶子 [DoorbellBellWithClock]：
+    // 空闲 1 秒 / 飞行 40ms 的 tick 只重组这个 child（及内部的 DoorbellBell）。
+    // 注：旧实现也是在 navigationIcon lambda 里读的（按 Compose scope 本就只重组那个 slot）；
+    // 下沉后不依赖 lambda 的重启边界，读点更明确，也不会牵连顶栏其它 slot。
 
     // 一次性提示：显示完立刻清空，否则转屏或重组时会再弹一次。
     LaunchedEffect(state.message) {
@@ -250,8 +242,7 @@ fun TimelineScreen(
                     TopAppBar(
                         navigationIcon = {
                             // 轴 + 铃（P7）：点它开左侧玻璃门菜单。
-                            DoorbellBell(
-                                nowMillis = doorbellClock,
+                            DoorbellBellWithClock(
                                 onOpen = {
                                     // 1.1.0：先让铃摇起来，菜单延迟 300ms 再开（用户：「增加一个较短的时间间隔，
                                     // 让人看清，比如 0.3–0.5 秒，不是把人控制在那里硬看动画播完」）。
@@ -326,7 +317,6 @@ fun TimelineScreen(
 
                     BoxChipRow(
                         state = state,
-                        hoveredChip = drag.hoveredKey,
                         onSelect = viewModel::selectFilter,
                         onDrop = viewModel::moveTo,
                         drag = drag,
@@ -390,22 +380,12 @@ fun TimelineScreen(
             DragGhost(drag = drag, rootOrigin = rootOrigin)
 
             // 1.1.0：进入删除区时的提示（盒子落点优先，命中盒子不会显示这条）。
-            if (drag.dragging != null && drag.hoveredKey == DELETE_ZONE_KEY) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ) {
-                    Text(
-                        text = "松手移进回收站",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
+            // 拖拽状态在这个小 Composable 里读：hoveredKey 每跨过一个落点就变，
+            // 放在父屏作用域会把整个 TimelineScreen 跟着重组。
+            DeleteZoneHint(
+                drag = drag,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
 
             // 兔子跳进树桩（松手时记录起点与时间；播完自己清空）。
             val rabit = rabitDrop
@@ -503,6 +483,29 @@ fun TimelineScreen(
 }
 
 /**
+ * 顶栏门铃 + 它自己的时钟（P13）。
+ *
+ * 鸟的 `nowMillis` 空闲时最多 1 秒变一次、飞行时 40ms 变一次。P13 之前这个状态在
+ * [TimelineScreen] 里声明、在 TopAppBar 的 navigationIcon lambda 里被读取：按 Compose
+ * 的 scope 本应只重组那个 lambda（以及 [DoorbellBell]）。现在读取点固定在独立 child，
+ * tick 只重组这里，不依赖外层 lambda 的重启边界。
+ * 循环仍按 [BirdVisit.nextClockDelayMs] 排下一次唤醒，飞行中密、空闲时省电；
+ * [DoorbellBell] 的签名与 onOpen 语义（浅色/深色都延迟 300ms 开抽屉）不变。
+ */
+@Composable
+private fun DoorbellBellWithClock(onOpen: () -> Unit) {
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            nowMillis = now
+            delay(BirdVisit.nextClockDelayMs(now))
+        }
+    }
+    DoorbellBell(nowMillis = nowMillis, onOpen = onOpen)
+}
+
+/**
  * 搜索框。
  *
  * P7：它现在就在顶栏下面那一行、撑满宽——即原横杆门铃的那条位置（用户说的蓝框）。
@@ -548,15 +551,19 @@ private fun SearchBarRow(query: String, onQueryChange: (String) -> Unit) {
  *
  * 「全部」**不是**落点——把条目拖到「全部」没有语义，让它可接收只会制造
  * 「拖上去了但什么也没发生」的困惑。只有「未分类」和具体盒子才接收。
+ *
+ * P13：`hoveredKey` 在这里读而不是由父屏传进来。它每跨过一个落点就变一次，
+ * 读在 TimelineScreen 作用域会让父 scope 重进（可跳过的子项不必然重组，但至少多一轮
+ * 父级测量/重组）；现在只重组这条横条。
  */
 @Composable
 private fun BoxChipRow(
     state: TimelineUiState,
-    hoveredChip: String?,
     onSelect: (TimelineFilter) -> Unit,
     onDrop: (itemId: String, categoryId: String?, boxName: String?) -> Unit,
     drag: ItemDragController,
 ) {
+    val hoveredChip = drag.hoveredKey
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -616,16 +623,31 @@ private fun TimelineList(
     onToggleSelect: (String) -> Unit,
 ) {
     // 当前显示顺序（跨天组平铺）：相邻同组判定只看这个顺序，不靠「数据库 id 相邻」。
-    val order = state.groups.flatMap { group -> group.items.map { it.id } }
-    val groupOf = HashMap<String, String>()
-    for (id in order) {
-        val info = state.groupVines[id]
-        if (info != null) groupOf[id] = info.groupId
+    //
+    // P13：显示顺序、组映射、相邻连接都只由 state.groups / state.groupVines 决定，
+    // 用 remember 缓存后，选择态、拖拽高亮等其它原因引起的重组不再每次 flatMap 全列表、
+    // 重建 HashMap、重扫 connectedToNextIds。key 带齐数据源：任一处数据变化都会重算。
+    // 临近藤蔓只在数据变化/重组时由纯函数计算，无后台轮询（见 TimelineViewModel.uiState）。
+    val order = remember(state.groups) {
+        state.groups.flatMap { group -> group.items.map { it.id } }
     }
-    val connectedNext = connectedToNextIds(order, groupOf)
-    val connectedPrev = HashSet<String>()
-    for (i in 1 until order.size) {
-        if (order[i - 1] in connectedNext) connectedPrev.add(order[i])
+    val groupOf = remember(order, state.groupVines) {
+        HashMap<String, String>().apply {
+            for (id in order) {
+                val info = state.groupVines[id]
+                if (info != null) put(id, info.groupId)
+            }
+        }
+    }
+    val connectedNext = remember(order, groupOf) {
+        connectedToNextIds(order, groupOf)
+    }
+    val connectedPrev = remember(order, connectedNext) {
+        HashSet<String>().apply {
+            for (i in 1 until order.size) {
+                if (order[i - 1] in connectedNext) add(order[i])
+            }
+        }
     }
 
     LazyColumn(
@@ -712,10 +734,14 @@ private fun SelectionBar(count: Int, onCancel: () -> Unit, onLink: () -> Unit) {
 @Composable
 private fun DragGhost(drag: ItemDragController, rootOrigin: Offset) {
     val dragged = drag.dragging ?: return
-    val local = drag.position - rootOrigin
     Surface(
         modifier = Modifier
-            .offset { IntOffset(local.x.roundToInt() - 32, local.y.roundToInt() - 64) }
+            // P13：手指位置只在布局阶段读（offset lambda），拖拽移动不再触发本 Composable 重组；
+            // 幽灵卡片仍跟手，根原点变化时由父屏传入新的 rootOrigin。
+            .offset {
+                val local = drag.position - rootOrigin
+                IntOffset(local.x.roundToInt() - 32, local.y.roundToInt() - 64)
+            }
             .widthIn(max = 160.dp),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
@@ -729,6 +755,31 @@ private fun DragGhost(drag: ItemDragController, rootOrigin: Offset) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
+    }
+}
+
+/**
+ * 进入删除区时的提示（P13）。
+ *
+ * [ItemDragController.dragging] / [ItemDragController.hoveredKey] 只在这个小叶子读，
+ * 不再让拖拽 hover 的变化重组整个 TimelineScreen。位置仍由调用方传入的
+ * `Modifier.align(Alignment.TopCenter)` 决定，视觉与语义不变。
+ */
+@Composable
+private fun DeleteZoneHint(drag: ItemDragController, modifier: Modifier = Modifier) {
+    if (drag.dragging != null && drag.hoveredKey == DELETE_ZONE_KEY) {
+        Surface(
+            modifier = modifier.padding(top = 12.dp),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ) {
+            Text(
+                text = "松手移进回收站",
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 

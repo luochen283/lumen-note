@@ -4,17 +4,18 @@
 
 本地优先的 Android 收集器：便签 + 网页快照，单一入口「时光流」，盒子（分类）拖拽或列表归类，莫兰迪配色，无账号无云同步。
 
-**当前状态：1.2.0 已出包（P0–P12 已交付）。P12 修复 = 抽屉右→左/遮罩/系统返回不再卡死、打包复古楷体（LXGW WenKai TC Regular）、玻璃门/灯铃/爬山虎按参考图还原、兔子奔跑→卡住蹬腿→钻入三阶段。252 用例 0 失败 / 21 套件 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 68 项待真机执行——开发机侧没有真机/模拟器，本轮用户反馈来自其自装的 1.1.0，修复后的 1.2.0 界面行为一律标「未验证」。**
+**当前状态：1.3.0 已出包（P0–P13 已交付）。P13 修复 = 前端刷新/重组与缓存重烘清理（确认无后台轮询）· 主题窗口/系统栏同步 · 门牌/把手/玻璃/夜灯/门铃细节 · 爬山虎叶柄接藤 · 兔子安全区与翻转 · 乌鸦重画与 3 分钟周期。256 用例 0 失败 / 22 套件 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 75 项待真机执行——开发机侧没有真机/模拟器，本轮用户反馈来自其自装的 1.2.0，修复后的 1.3.0 界面行为一律标「未验证」。**
 
 主交付物：
 
-- `dist/shiguang-1.2.0-release.apk`——**已签名，正式包**，11,895,350 B / `61b8644ca5216832f35f84d210944358486b12dd1f287025f8fad68f1043a1b8`
-- `dist/shiguang-1.2.0-debug.apk`——抓日志用，51,737,035 B / `45ea8b26ae1c57c69fd4e1214ceea558fb612501abaf293da65a7361beda2e2e`
-- `dist/shiguang-P12.zip`——源码 + APK + 清单，字节可复现；包 sha 以文件自身为准（本文件在包内，不写死）
+- `dist/shiguang-1.3.0-release.apk`——**已签名，正式包**，11,911,738 B / `e1352e1eaf52f32de46de62578ffae4bfb6bf947f3f268397dc64d3e3080bc62`
+- `dist/shiguang-1.3.0-debug.apk`——抓日志用，51,654,735 B / `2ecf5c43109e916f20a96a5c7ddb4fb8ddf161090bccd2ba122838be9487d319`
+- `dist/shiguang-P13.zip`——由 lead 在文档完成后打包；源码 + APK + 清单，包 sha/字节以文件自身为准（本文件在包内，不写死）
+- `dist/SHA256SUMS.txt`——8 行（1.3.0 两包 + 旧 1.2.0/1.1.0/1.0.0 六包）
 
 > 签名 keystore 在工程外 `..\shiguang-signing\shiguang-release.jks`（口令只在同目录 `signing.properties`，**不进 git**）。证书 SHA-256 = `C5:3A:6F:D0:…:D3:26`；**换 keystore 等于换了一个应用**，0.1.0 装机用户将无法覆盖升级。
 >
-> 字体：P12 起打包 LXGW WenKai TC Regular（SIL OFL 1.1，13,110,528 B），release 内资源压成 `res/8G.ttf`，授权全文在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`；APK 较 1.1.0 增约 8 MB。
+> 字体：P12 起打包 LXGW WenKai TC Regular（SIL OFL 1.1，13,110,528 B），release 内资源压成 `res/8G.ttf`，授权全文在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`；APK 较 1.1.0 增约 8 MB。P13 未改字体。
 
 ## 从哪里读起
 

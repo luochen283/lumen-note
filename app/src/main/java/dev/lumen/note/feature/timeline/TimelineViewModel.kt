@@ -175,6 +175,18 @@ class TimelineViewModel(
         buffer.observePending(),
     ) { msg, counts, links, vines, pending -> Aux(msg, counts, links, vines, pending) }
 
+    /**
+     * 界面状态。
+     *
+     * **没有后台定时判定**：本类没有 `delay` / `while` / 定时器 / 轮询。这里的每一次发射
+     * 都来自 Room 的 Flow（条目、计数、组、缓冲区）或用户输入（筛选、搜索、消息），
+     * `stateIn` 也不会按时间自己重发；Room 的查询 Flow 由相关表的写入/失效触发重查，
+     * 不是定时轮询。
+     *
+     * 「临近藤蔓」不是后端判定：`connectedToNextIds` 是 core/model 的纯函数，只在界面
+     * 数据变化/重组时计算，无后台轮询。跨天标签同理——只在 Flow 发射时用 `now()` 重新
+     * 分组，不设午夜定时器（见类注释）。
+     */
     val uiState: StateFlow<TimelineUiState> = combine(
         feed,
         categories.observeAll(),

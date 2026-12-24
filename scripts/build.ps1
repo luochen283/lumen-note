@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 $JdkHome = 'D:\toolchain\jdk21\jdk-21.0.13.1+2'
 $Root = Split-Path -Parent $PSScriptRoot
 # 包名跟 app/build.gradle.kts 的 versionName 对齐（P9 之前叫 0.1.0；P11 = 1.1.0，P12 = 1.2.0）。
-$Version = '1.2.0'
+$Version = '1.3.0'
 
 if (-not (Test-Path -LiteralPath $JdkHome)) {
     throw "找不到 JDK：$JdkHome（见 docs/03-环境事实与可达性证据.md §2）"

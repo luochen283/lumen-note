@@ -251,6 +251,25 @@ private val ShiguangShapes = Shapes(
 )
 
 /**
+ * P13：把设置里的 [ThemeMode] 与系统深浅折成最终 dark。抽成纯函数，方便单测。
+ *
+ * 只有 [ThemeMode.SYSTEM] 才看系统；显式 LIGHT/DARK 与系统无关。
+ */
+internal fun resolveDarkTheme(mode: ThemeMode, systemInDarkTheme: Boolean): Boolean =
+    when (mode) {
+        ThemeMode.SYSTEM -> systemInDarkTheme
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+/**
+ * P13：当前有效深浅对应的页面底色。窗口底色（`SyncWindowTheme` / 首帧前）与 Compose 的
+ * `colorScheme.background` 共用同一份来源，避免两套颜色各写一份后漂移。
+ */
+internal fun shiguangBackgroundColor(dark: Boolean): Color =
+    if (dark) DarkColors.background else LightColors.background
+
+/**
  * 主题入口（[[D-005]] §8.1）。
  *
  * [mode] 由设置页写入 DataStore，`MainActivity` 读出来后传进来：
@@ -258,19 +277,26 @@ private val ShiguangShapes = Shapes(
  *
  * **不跟随系统深色以外的任何动态条件**（时间、电量、壁纸）：用户要的是固定的朴素气质。
  * `SYSTEM` 只在系统层面切换深浅，颜色本身仍来自这里的固定色板。
+ *
+ * P13：窗口底色与系统栏图标深浅也在 [SyncWindowTheme] 里跟随**应用**实际深浅，
+ * 而不是 `enableEdgeToEdge()` 默认跟随的系统深浅。
  */
 @Composable
 fun ShiguangTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
-    val dark = when (mode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    // 只有 SYSTEM 才读系统深浅的 CompositionLocal：显式 LIGHT/DARK 不应因系统切换而重组。
+    val systemDark = if (mode == ThemeMode.SYSTEM) isSystemInDarkTheme() else false
+    val dark = resolveDarkTheme(mode, systemDark)
+    val colorScheme = if (dark) DarkColors else LightColors
+
+    // P13：窗口底色 + 系统栏图标跟随应用主题；放这里而不是 MainActivity，
+    // 是为了让「实际 dark」只有 ShiguangTheme 一处判定。
+    SyncWindowTheme(dark = dark, background = colorScheme.background)
+
     MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = ShiguangTypography,
         shapes = ShiguangShapes,
         content = content,
