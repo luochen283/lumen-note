@@ -4,7 +4,7 @@
 
 本地优先的 Android 收集器：便签 + 网页快照，单一入口「时光流」，盒子（分类）拖拽或列表归类，莫兰迪配色，无账号无云同步。
 
-**当前状态：2.0.0 已构建出包（P17；已提交 d8ec787、未真机验证）。** 内容：B1 备份 v2（schema 2 + counts + sha256）与四阶段导入（`import_jobs` / `import_batches`）、B2 限额可配（单张 1–64 MB / 总量 16–4096 MB / quota≥max×4）、B3 鸟首屏 20–40s + 间隔 90–240s、B4 `Task` 统一 outbox 管线（`core/task/`，删旧 `FetchQueue` / `FetchSnapshotWorker` / `FeedRefreshWorker`）、F1 门板台阶、F2 爬山虎内收、F3 多选并入「拾光」二字、F4 兔子卡住姿态（12-29 已删，改多选删除）、F5 鸟翅膀两帧、F6 回收站与角标/藤蔓同源、F7 插画化 76dp 顶栏（`SpecimenJarArt` + `IllustratedTopBar`）。版本 **2.0.0 / versionCode 9**，Room schema 升到 **v5**（`MIGRATION_4_5`）。单测 **335 用例 / 33 套件 / 0 失败**，`lintDebug` 0 error / 5 warnings。**12-28 追改**：F1 门板底部 v18、F4 兔子 v5（128° 弓形，头在树洞里脚在外）、设置配额点行弹框、回收站隔离（docs/04 §22.4–22.5）。**12-29 三改**：删掉兔子拖出删除动画、改标准单选 / 多选删除（docs/04 §22.6）。真机有效项按 `docs/DEVICE_TEST.md` 为 96 项（1–20、24–30、32–100；2.0 新增 92–100，含 v4→v5 迁移）——开发机侧没有真机/模拟器，2.0 的界面/手势/迁移一律标「未验证」。
+**当前状态：2.0.0 已构建出包（P17；已提交 d8ec787、未真机验证）。** 内容：B1 备份 v2（schema 2 + counts + sha256）与四阶段导入（`import_jobs` / `import_batches`）、B2 限额可配（单张 1–64 MB / 总量 16–4096 MB / quota≥max×4）、B3 鸟首屏 20–40s + 间隔 90–240s、B4 `Task` 统一 outbox 管线（`core/task/`，删旧 `FetchQueue` / `FetchSnapshotWorker` / `FeedRefreshWorker`）、F1 门板台阶、F2 爬山虎内收、F3 多选并入「拾光」二字、F4 兔子卡住姿态（12-29 已删，改多选删除）、F5 鸟翅膀两帧、F6 回收站与角标/藤蔓同源、F7 插画化 76dp 顶栏（`SpecimenJarArt` + `IllustratedTopBar`）。版本 **2.0.0 / versionCode 9**，Room schema 升到 **v5**（`MIGRATION_4_5`）。单测 **332 用例 / 33 套件 / 0 失败**，`lintDebug` 0 error / 5 warnings。**12-28 追改**：F1 门板底部 v18、F4 兔子 v5（128° 弓形，头在树洞里脚在外）、设置配额点行弹框、回收站隔离（docs/04 §22.4–22.5）。**12-29 三改**：删掉兔子拖出删除动画、改标准单选 / 多选删除（docs/04 §22.6）。真机有效项按 `docs/DEVICE_TEST.md` 为 96 项（1–20、24–30、32–100；2.0 新增 92–100，含 v4→v5 迁移）——开发机侧没有真机/模拟器，2.0 的界面/手势/迁移一律标「未验证」。
 
 主交付物（2.0.0）：
 
