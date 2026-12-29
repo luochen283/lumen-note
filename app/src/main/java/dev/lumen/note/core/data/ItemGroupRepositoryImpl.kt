@@ -24,8 +24,14 @@ class ItemGroupRepositoryImpl(private val db: ShiguangDatabase) : ItemGroupRepos
 
     private val dao = db.itemGroupDao()
 
+    /**
+     * 角标与藤蔓同源（2.0 · F6）：都从 [observeGroupMap] 派生，不再各查一套 SQL。
+     * 软删/恢复/硬删时两者必然同时变化，不会出现「角标掉了藤蔓还在」。
+     */
     override fun observeCounts(): Flow<Map<String, Int>> =
-        dao.observeCounts().map { rows -> rows.associate { it.id to it.memberCount } }
+        observeGroupMap().map { map ->
+            map.mapValues { (_, info) -> info.memberCount - 1 }
+        }
 
     override fun observeRelatedItems(itemId: String): Flow<List<Item>> =
         dao.observeRelatedItems(itemId).map { list -> list.map { it.toModel() } }
@@ -60,7 +66,9 @@ class ItemGroupRepositoryImpl(private val db: ShiguangDatabase) : ItemGroupRepos
      *    界面据此说人话：`merged > 0` 时告诉用户「还合并了别组的几篇」。
      */
     override suspend fun join(ids: Collection<String>, now: Long): Result<GroupJoin> = runCatching {
-        val list = ids.distinct()
+        // 2.0 回收站隔离：软删条目不能进组、不能触发建组/并组，也不能把提示人数算进去。
+        val alive = db.itemDao().aliveIds(ids.distinct()).toSet()
+        val list = ids.distinct().filter { it in alive }
         if (list.size < 2) return@runCatching GroupJoin()
         db.withTransaction {
             val currentOf = list.associateWith { dao.groupIdOf(it) }
@@ -69,29 +77,30 @@ class ItemGroupRepositoryImpl(private val db: ShiguangDatabase) : ItemGroupRepos
                 ?: Ids.newItemId().also { dao.insertGroup(ItemGroupEntity(id = it, createdAt = now)) }
 
             // 要搬的人 = 选中但还没组的 + 其余被触及组的**全部**成员（整组搬）。
-            val movers = LinkedHashSet<String>()
+            // 2.0 回收站隔离：整组搬连组里软删的旧行一起搬走，它们恢复后仍挂在并过去的新组里。
+            val movers = LinkedHashMap<String, String?>()
             for (itemId in list) {
-                if (currentOf[itemId] == null) movers.add(itemId)
+                if (currentOf[itemId] == null) movers[itemId] = null
             }
             for (g in touched) {
                 if (g == target) continue
-                movers.addAll(dao.membersOf(g))
+                for (member in dao.allMembersOf(g)) movers.putIfAbsent(member, g)
             }
             // 目标组里已经在的人不用动。
-            movers.removeAll(dao.membersOf(target).toSet())
+            for (member in dao.allMembersOf(target)) movers.remove(member)
 
             var added = 0
             var merged = 0
-            for (itemId in movers) {
-                val from = dao.groupIdOf(itemId)
-                if (from == target) continue
+            for ((itemId, from) in movers) {
+                val source = dao.rawGroupIdOf(itemId)
+                if (source == target) continue
                 dao.putMember(ItemGroupMemberEntity(itemId = itemId, groupId = target, joinedAt = now))
-                if (from == null) added++ else merged++
+                if (from == null && source == null) added++ else merged++
             }
 
             // 搬空的旧组删掉（成员行已随 putMember 改到目标组，这里只剩空壳）。
             for (g in touched) {
-                if (g != target && dao.memberCount(g) == 0) {
+                if (g != target && dao.rawMemberCount(g) == 0) {
                     dao.deleteGroup(g)
                     dao.deleteAnchor(g)
                 }

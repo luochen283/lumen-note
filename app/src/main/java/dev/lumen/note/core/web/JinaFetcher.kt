@@ -1,5 +1,6 @@
 package dev.lumen.note.core.web
 
+import dev.lumen.note.core.data.SnapshotLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -78,7 +79,8 @@ fun parseJina(raw: String): JinaArticle? {
  * 只负责一次 GET 和解析响应；降级到本地 [PageFetcher] 的决策在 [FetchPipeline] 里——
  * 把「先 Jina 后本地」写在管线里，才能把每一跳的成败都记进 `capture_attempts`。
  *
- * 响应同样流式读并卡 [maxBodyBytes]：Jina 的 Markdown 也是「外部给的文本」，
+ * 响应同样流式读并卡上限（默认 [maxBodyBytes]，P17 起由 [limits] 的 `maxBytes` 覆盖）：
+ * Jina 的 Markdown 也是「外部给的文本」，
  * 一次 `string()` 读完再判大小等于放弃内存上限。
  * [baseUrl] 与 [apiKey] 给测试/将来配置留口；生产默认 `https://r.jina.ai/`、无 key。
  */
@@ -87,6 +89,12 @@ class JinaFetcher(
     private val maxBodyBytes: Long = MAX_BODY_BYTES,
     private val baseUrl: String = DEFAULT_BASE_URL,
     private val apiKey: String? = null,
+    /**
+     * P17：每次抓取现读的设置限额（与 [PageFetcher.limits] 同一个 `suspend () -> SnapshotLimits` 形状）。
+     * 每次 [fetch] 都重新调用；null = 没注入（旧测试 / 旧调用方）→ 退回 [maxBodyBytes]。
+     * 取值：`limits?.invoke()?.maxBytes ?: maxBodyBytes`。
+     */
+    private val limits: (suspend () -> SnapshotLimits)? = null,
 ) {
 
     sealed interface Outcome {
@@ -106,6 +114,8 @@ class JinaFetcher(
     }
 
     suspend fun fetch(url: String): Outcome = withContext(Dispatchers.IO) {
+        // P17：每次抓取现读设置限额；没注入 limits 时退回构造参数 maxBodyBytes（旧 4 MiB 常量）。
+        val maxBytes = limits?.invoke()?.maxBytes ?: maxBodyBytes
         if (!isHttp(url)) return@withContext Outcome.Failure(FetchErrorCode.BAD_SCHEME)
         val usingProxy = NetFailures.usesProxy(
             override = client.proxy,
@@ -138,11 +148,11 @@ class JinaFetcher(
                 }
                 val body = response.body
                     ?: return@withContext Outcome.Failure(FetchErrorCode.EMPTY_DOCUMENT, httpStatus = status)
-                val bytes = readCapped(body)
+                val bytes = readCapped(body, maxBytes)
                     ?: return@withContext Outcome.Failure(
                         FetchErrorCode.TOO_LARGE,
                         httpStatus = status,
-                        detail = "超过 $maxBodyBytes 字节",
+                        detail = "超过 $maxBytes 字节",
                     )
                 if (bytes.isEmpty()) {
                     return@withContext Outcome.Failure(
@@ -177,16 +187,16 @@ class JinaFetcher(
         return lower.startsWith("http://") || lower.startsWith("https://")
     }
 
-    private fun readCapped(body: ResponseBody): ByteArray? {
+    private fun readCapped(body: ResponseBody, maxBytes: Long): ByteArray? {
         val declared = body.contentLength()
-        if (declared > maxBodyBytes) return null
+        if (declared > maxBytes) return null
         val out = ByteArrayOutputStream(if (declared > 0) declared.toInt().coerceAtMost(64 * 1024) else 16 * 1024)
         val buffer = ByteArray(BUFFER_SIZE)
         body.byteStream().use { input ->
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
-                if (out.size().toLong() + n > maxBodyBytes) return null
+                if (out.size().toLong() + n > maxBytes) return null
                 out.write(buffer, 0, n)
             }
         }

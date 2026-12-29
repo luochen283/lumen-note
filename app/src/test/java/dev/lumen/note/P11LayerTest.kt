@@ -9,16 +9,13 @@ import dev.lumen.note.core.capture.WebBufferKind
 import dev.lumen.note.core.design.BACK_SWIPE_THRESHOLD_DP
 import dev.lumen.note.core.design.BirdMood
 import dev.lumen.note.core.design.BirdVisit
-import dev.lumen.note.core.design.DELETE_ZONE_KEY
 import dev.lumen.note.core.design.Ease
 import dev.lumen.note.core.design.ItemDragController
 import dev.lumen.note.core.design.Motion
-import dev.lumen.note.core.design.RabitMood
 import dev.lumen.note.core.design.DropTarget
 import dev.lumen.note.core.design.grainHash
 import dev.lumen.note.core.design.isBackSwipe
 import dev.lumen.note.core.design.isCloseSwipe
-import dev.lumen.note.core.design.isInDeleteZone
 import dev.lumen.note.core.model.BufferEntry
 import dev.lumen.note.core.model.BufferKind
 import dev.lumen.note.core.model.GroupVineInfo
@@ -42,7 +39,7 @@ import org.junit.Test
 
 /**
  * 1.1.0 的纯逻辑验收：Jina 解析、HTML→Markdown、缓冲区注册表与敏感判定、
- * 草稿恢复规则、藤蔓档位/相邻连接、拖出删除区、返回手势阈值、动画曲线与鸟的阶段。
+ * 草稿恢复规则、藤蔓档位/相邻连接、拖拽落点、返回手势阈值、动画曲线与鸟的阶段。
  *
  * 与设备无关的断言都放这里：这些函数出错的代价是「看起来没坏但行为不对」，
  * 比如 Jina 标记找不到就整段当正文、锚点算成全员一样、返回手势认反方向。
@@ -237,51 +234,28 @@ class P11LayerTest {
         assertEquals("不在组里的不连", emptySet<String>(), connectedToNextIds(listOf("x", "y"), groupOf))
     }
 
-    // ---------------------------------------------- ⑥ 拖出即删除 + 返回手势
+    // ---------------------------------------------- ⑥ 拖拽落点 + 返回手势
 
     @Test
-    fun `窗口外或贴边 16px 都算删除区，窗口里不算`() {
-        val window = Rect(0f, 0f, 100f, 200f)
-        assertTrue(isInDeleteZone(Offset(-1f, 50f), window, 16f))
-        assertTrue(isInDeleteZone(Offset(10f, 50f), window, 16f))
-        assertTrue(isInDeleteZone(Offset(50f, 5f), window, 16f))
-        assertFalse(isInDeleteZone(Offset(50f, 100f), window, 16f))
-        assertFalse(isInDeleteZone(Offset(20f, 100f), window, 16f))
-        assertFalse(isInDeleteZone(Offset(50f, 150f), window, 16f))
-        assertTrue(isInDeleteZone(Offset(50f, 190f), window, 16f))
-        assertTrue(isInDeleteZone(Offset(50f, 201f), window, 16f))
-    }
-
-    @Test
-    fun `拖拽落点盒子优先于删除区，松在空白取消`() {
+    fun `拖拽落在盒子上才归类，松在空白取消`() {
         val drag = ItemDragController()
-        drag.setWindowBounds(Rect(0f, 0f, 300f, 500f))
         val dropped = mutableListOf<String>()
-        val deleted = mutableListOf<String>()
         drag.register(DropTarget("box", Rect(100f, 100f, 200f, 200f)) { dropped += it })
         drag.register(DropTarget("edge-box", Rect(0f, 0f, 30f, 30f)) { dropped += "edge:$it" })
-        drag.setDeleteHandler { deleted += it.itemId }
 
         drag.start("i1", "一", Offset(150f, 150f))
         assertEquals("box", drag.hoveredKey)
         assertEquals("box", drag.end())
         assertEquals(listOf("i1"), dropped)
-        assertTrue("落在盒子里绝不能同时算删除", deleted.isEmpty())
 
         drag.start("i2", "二", Offset(10f, 10f))
         assertEquals("压在边缘的盒子仍先命中", "edge-box", drag.hoveredKey)
         drag.end()
         assertEquals(listOf("i1", "edge:i2"), dropped)
 
-        drag.start("i3", "三", Offset(5f, 250f))
-        assertEquals(DELETE_ZONE_KEY, drag.hoveredKey)
-        assertEquals(DELETE_ZONE_KEY, drag.end())
-        assertEquals(listOf("i3"), deleted)
-
-        drag.start("i4", "四", Offset(250f, 400f))
+        drag.start("i3", "三", Offset(250f, 400f))
         assertNull("空白处不中", drag.hoveredKey)
         assertNull("松在空白一律取消", drag.end())
-        assertTrue("取消不能删", deleted == listOf("i3"))
         assertTrue("取消不能归类", dropped == listOf("i1", "edge:i2"))
         assertNull(drag.dragging)
     }
@@ -324,76 +298,41 @@ class P11LayerTest {
     }
 
     @Test
-    fun `兔子动画分奔跑、卡住蹬腿、彻底进入三阶段且时长曲线正确`() {
-        assertEquals("总时长 = 奔跑 + 卡住 + 进入", 1_640L, Motion.RABIT_TOTAL_MS)
-        assertEquals(Motion.RABIT_TOTAL_MS, Motion.RABIT_LEAP_MS)
+    fun `鸟飞行时翅膀 8Hz 交替，停栖时不扇`() {
+        val inStart = BirdVisit.OFFSET_MS - BirdVisit.FLIGHT_MS
+        val frames = mutableSetOf<Int>()
+        for (ms in inStart until BirdVisit.OFFSET_MS step 20L) frames += BirdVisit.poseAt(ms).wingFrame
+        assertEquals(setOf(0, 1), frames)
+        for (ms in BirdVisit.OFFSET_MS until BirdVisit.OFFSET_MS + BirdVisit.STAY_MS step 50L) {
+            assertEquals("停栖时不扇", 0, BirdVisit.poseAt(ms).wingFrame)
+        }
+        assertEquals(0, BirdVisit.poseAt(0L).wingFrame)
+        assertEquals(0, BirdVisit.wingFrameAt(0L))
+        assertEquals(1, BirdVisit.wingFrameAt(63L))
+        assertEquals(0, BirdVisit.wingFrameAt(125L))
+        val outFrames = mutableSetOf<Int>()
+        for (ms in BirdVisit.OFFSET_MS + BirdVisit.STAY_MS until
+            BirdVisit.OFFSET_MS + BirdVisit.STAY_MS + BirdVisit.FLIGHT_MS step 20L) {
+            outFrames += BirdVisit.poseAt(ms).wingFrame
+        }
+        assertEquals(setOf(0, 1), outFrames)
+    }
 
-        // 阶段边界
-        assertEquals(RabitMood.ABSENT, Motion.rabitPhaseAt(-1L))
-        assertEquals(RabitMood.RUN, Motion.rabitPhaseAt(0L))
-        assertEquals(RabitMood.RUN, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS - 1L))
-        assertEquals(RabitMood.STUCK, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS))
-        assertEquals(RabitMood.STUCK, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS - 1L))
-        assertEquals(RabitMood.ENTER, Motion.rabitPhaseAt(Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS))
-        assertEquals(RabitMood.ABSENT, Motion.rabitPhaseAt(Motion.RABIT_TOTAL_MS))
-        assertFalse(Motion.rabitAnimationDone(Motion.RABIT_TOTAL_MS - 1L))
-        assertTrue(Motion.rabitAnimationDone(Motion.RABIT_TOTAL_MS))
-
-        // 速度曲线：初速为 0、末速收住、中段比线性快（不是线性平移）
-        assertEquals(0f, Motion.rabitRunEase(0f), 0.0001f)
-        assertEquals(1f, Motion.rabitRunEase(1f), 0.0001f)
-        assertTrue("奔跑中后段应冲过线性：${Motion.rabitRunEase(0.55f)}", Motion.rabitRunEase(0.55f) > 0.55f)
-        assertTrue(
-            "匀速段位移应快于线性：${Motion.rabitRunEase(0.40f) - Motion.rabitRunEase(0.35f)}",
-            Motion.rabitRunEase(0.40f) - Motion.rabitRunEase(0.35f) > 0.05f,
-        )
+    @Test
+    fun `鸟飞行速度曲线起飞快中段匀落点前减速`() {
+        assertEquals(0f, Motion.birdFlightEase(0f), 0.0001f)
+        assertEquals(1f, Motion.birdFlightEase(1f), 0.0001f)
         var prev = 0f
-        for (i in 1..20) {
-            val at = Motion.rabitRunEase(i / 20f)
-            assertTrue("奔跑位移单调：$i -> $at", at >= prev - 0.0001f)
+        for (i in 1..50) {
+            val at = Motion.birdFlightEase(i / 50f)
+            assertTrue("单调：$i -> $at", at >= prev - 0.0001f)
             prev = at
         }
-
-        // RUN：腿交替摆动（有正有负）、身体随朝向倾斜、位置前进
-        var legMin = 0f
-        var legMax = 0f
-        for (ms in 0L until Motion.RABIT_RUN_MS step 20L) {
-            val pose = Motion.rabitPoseAt(ms, 0f, 0f, 100f, 0f, 40f)
-            assertEquals(RabitMood.RUN, pose.mood)
-            assertTrue("奔跑中可见", pose.visibel)
-            assertTrue("朝向向右", pose.facing > 0f)
-            if (pose.legSwing < legMin) legMin = pose.legSwing
-            if (pose.legSwing > legMax) legMax = pose.legSwing
-        }
-        assertTrue("奔跑应真的摆腿：min=$legMin max=$legMax", legMin < -0.5f && legMax > 0.5f)
-        val runPose = Motion.rabitPoseAt(Motion.RABIT_RUN_MS / 2L, 0f, 0f, 100f, 0f, 40f)
-        assertTrue("奔跑中段已前进", runPose.x > 0f && runPose.x < 100f)
-        assertTrue("奔跑有前倾角", runPose.tiltDeg > 0f)
-
-        // STUCK：头下尾上翻进桩口（约 ±180°），后腿交替蹬（kick 有正有负）
-        var kickMin = 0f
-        var kickMax = 0f
-        for (ms in (Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_DIVE_MS + 30L) until
-            (Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS) step 20L) {
-            val pose = Motion.rabitPoseAt(ms, 0f, 0f, 100f, 0f, 40f)
-            assertEquals(RabitMood.STUCK, pose.mood)
-            if (pose.kick < kickMin) kickMin = pose.kick
-            if (pose.kick > kickMax) kickMax = pose.kick
-            assertTrue("卡住阶段倾斜应约 180°：${pose.tiltDeg}", pose.tiltDeg >= 170f)
-        }
-        assertTrue("卡住阶段应交替蹬腿：min=$kickMin max=$kickMax", kickMin < -0.4f && kickMax > 0.4f)
-
-        // ENTER：下沉/缩小/淡出，结束时不可见
-        val enterEarly = Motion.rabitPoseAt(
-            Motion.RABIT_RUN_MS + Motion.RABIT_STUCK_MS + 40L, 0f, 0f, 100f, 0f, 40f
-        )
-        val enterLate = Motion.rabitPoseAt(Motion.RABIT_TOTAL_MS - 40L, 0f, 0f, 100f, 0f, 40f)
-        assertEquals(RabitMood.ENTER, enterEarly.mood)
-        assertTrue("进入阶段应缩小：${enterEarly.scale} -> ${enterLate.scale}", enterLate.scale < enterEarly.scale)
-        assertTrue("进入后段应淡出：${enterEarly.alpha} -> ${enterLate.alpha}", enterLate.alpha < enterEarly.alpha)
-        assertTrue("进入阶段 y 应下沉", enterLate.y >= enterEarly.y)
-        assertFalse("结束帧隐藏", Motion.rabitPoseAt(Motion.RABIT_TOTAL_MS, 0f, 0f, 100f, 0f, 40f).visibel)
-        assertEquals("结束后的阶段仍是 ABSENT", RabitMood.ABSENT, Motion.rabitPhaseAt(Motion.RABIT_TOTAL_MS + 50L))
+        val startV = Motion.birdFlightEase(0.05f) / 0.05f
+        val midV = (Motion.birdFlightEase(0.55f) - Motion.birdFlightEase(0.50f)) / 0.05f
+        val endV = (1f - Motion.birdFlightEase(0.95f)) / 0.05f
+        assertTrue("起飞快：$startV vs $midV", startV > midV)
+        assertTrue("落点前减速：$endV vs $midV", endV < midV)
     }
 
     @Test

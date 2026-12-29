@@ -34,8 +34,13 @@ import dev.lumen.note.core.model.Ids
         BufferEntryEntity::class,
         NoteDraftEntity::class,
         ItemGroupAnchorEntity::class,
+        // 2.0（B1）：导入作业 / 导入批次
+        ImportJobEntity::class,
+        ImportBatchEntity::class,
+        // 2.0（B4）：任务 outbox
+        TaskEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class ShiguangDatabase : RoomDatabase() {
@@ -55,6 +60,12 @@ abstract class ShiguangDatabase : RoomDatabase() {
     abstract fun bufferDao(): BufferDao
 
     abstract fun draftDao(): DraftDao
+
+    abstract fun importJobDao(): ImportJobDao
+
+    abstract fun importBatchDao(): ImportBatchDao
+
+    abstract fun taskDao(): TaskDao
 
     companion object {
         const val NAME = "shiguang.db"
@@ -234,6 +245,50 @@ abstract class ShiguangDatabase : RoomDatabase() {
         }
 
         /**
+         * v4 → v5（2.0）：新增 `import_jobs` / `import_batches`（B1 导入断点续作）
+         * 与 `tasks`（B4 任务 outbox）。
+         *
+         * 纯增量三张空表，老数据一个字节不动（不删、不改列）。没有回填：
+         * 导入作业与任务队列在 v4 时代根本不存在。
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `import_jobs` (" +
+                        "`id` TEXT NOT NULL, `uri` TEXT NOT NULL, `sha256` TEXT NOT NULL, " +
+                        "`schema` INTEGER NOT NULL, `total` INTEGER NOT NULL, `done` INTEGER NOT NULL, " +
+                        "`status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `import_batches` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `jobId` TEXT NOT NULL, " +
+                        "`batchIndex` INTEGER NOT NULL, `rowCount` INTEGER NOT NULL, " +
+                        "`committedAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`jobId`) REFERENCES `import_jobs`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_import_batches_jobId` " +
+                        "ON `import_batches` (`jobId`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tasks` (" +
+                        "`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` TEXT NOT NULL, " +
+                        "`dedupeKey` TEXT NOT NULL, `status` TEXT NOT NULL, `attempts` INTEGER NOT NULL, " +
+                        "`nextAt` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_tasks_dedupeKey` ON `tasks` (`dedupeKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_tasks_status_nextAt` ON `tasks` (`status`, `nextAt`)"
+                )
+            }
+        }
+
+        /**
          * 打开正式库。
          *
          * 不加 `allowMainThreadQueries`：主线程读写一旦被放行，StrictMode 也就形同虚设，
@@ -241,7 +296,7 @@ abstract class ShiguangDatabase : RoomDatabase() {
          */
         fun open(context: Context): ShiguangDatabase = Room
             .databaseBuilder(context.applicationContext, ShiguangDatabase::class.java, NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .build()
     }
 }

@@ -4,18 +4,19 @@
 
 本地优先的 Android 收集器：便签 + 网页快照，单一入口「时光流」，盒子（分类）拖拽或列表归类，莫兰迪配色，无账号无云同步。
 
-**当前状态：1.6.0 已出包（P0–P16 已交付）。P16 修复 = 主界面内容区右→左滑恢复「唤起文档关联选择态」（`swipeHorizontal` 单检测器双向分派；顶栏「多选」保留为第二入口）——回应 1.5.0 真机「从右往左滑 无法正常唤起文档关联」。272 用例 0 失败 / 27 套件 · lint 0 error / 4 warnings · debug + 签名 release 双包。真机有效 87 项待真机执行——开发机侧没有真机/模拟器，本轮用户反馈来自其自装的 1.5.0，修复后的 1.6.0 界面/手势行为一律标「未验证」。**
+**当前状态：2.0.0 已构建出包（P17；未提交、未真机验证）。** 内容：B1 备份 v2（schema 2 + counts + sha256）与四阶段导入（`import_jobs` / `import_batches`）、B2 限额可配（单张 1–64 MB / 总量 16–4096 MB / quota≥max×4）、B3 鸟首屏 20–40s + 间隔 90–240s、B4 `Task` 统一 outbox 管线（`core/task/`，删旧 `FetchQueue` / `FetchSnapshotWorker` / `FeedRefreshWorker`）、F1 门板台阶、F2 爬山虎内收、F3 多选并入「拾光」二字、F4 兔子卡住姿态（12-29 已删，改多选删除）、F5 鸟翅膀两帧、F6 回收站与角标/藤蔓同源、F7 插画化 76dp 顶栏（`SpecimenJarArt` + `IllustratedTopBar`）。版本 **2.0.0 / versionCode 9**，Room schema 升到 **v5**（`MIGRATION_4_5`）。单测 **335 用例 / 33 套件 / 0 失败**，`lintDebug` 0 error / 5 warnings。**12-28 追改**：F1 门板底部 v18、F4 兔子 v5（128° 弓形，头在树洞里脚在外）、设置配额点行弹框、回收站隔离（docs/04 §22.4–22.5）。**12-29 三改**：删掉兔子拖出删除动画、改标准单选 / 多选删除（docs/04 §22.6）。真机有效项按 `docs/DEVICE_TEST.md` 为 96 项（1–20、24–30、32–100；2.0 新增 92–100，含 v4→v5 迁移）——开发机侧没有真机/模拟器，2.0 的界面/手势/迁移一律标「未验证」。
 
-主交付物：
+主交付物（2.0.0）：
 
-- `dist/shiguang-1.6.0-release.apk`——**已签名，正式包**，15,718,272 B / `97c92e6285664ef75740199a96b8b0b326f886d43e152a5278ff5331dafa617b`
-- `dist/shiguang-1.6.0-debug.apk`——抓日志用，55,461,453 B / `0ffe9c9f2c4ba1f69b07977526e15eed9107efa39bc244412e66ac289d7dc1a0`
-- `dist/shiguang-P16.zip`——源码 + APK + 清单（已打包、verify 通过；包 sha/字节以文件自身为准，本文件在包内，不写死）
-- `dist/SHA256SUMS.txt`——14 行（1.6.0 两包 + 旧 1.5.0 及更早十二包）
+- `dist/shiguang-2.0.0-release.apk`——**已签名，正式包**，15,898,492 B / `3483aa3fd886208b6f38bdc59fe767e702ec9c86f72aca534c23d796b8f7b165`
+- `dist/shiguang-2.0.0-debug.apk`——抓日志用，57,068,825 B / `5f119616950b81079a471c60391f0ff846c6248e5a6abcd97b7c8a4df5b2a461`
+- `dist/shiguang-P17.zip`——源码 + APK + 清单（已打包、verify 通过；包 sha/字节以文件自身为准，本文件在包内，不写死）
+- `dist/SHA256SUMS.txt`——16 行（2.0.0 两包 + 1.6.0 两包 + 旧 1.5.0 及更早十二包）
+- 旧 `dist/shiguang-1.6.0-release.apk` / `dist/shiguang-1.6.0-debug.apk`（15,718,272 B / 55,461,453 B）仍在，作上一版留存。
 
 > 签名 keystore 在工程外 `..\shiguang-signing\shiguang-release.jks`（口令只在同目录 `signing.properties`，**不进 git**）。证书 SHA-256 = `C5:3A:6F:D0:…:D3:26`；**换 keystore 等于换了一个应用**，0.1.0 装机用户将无法覆盖升级。
 >
-> 字体：P12 起打包 LXGW WenKai TC Regular（SIL OFL 1.1，13,110,528 B），release 内资源压成 `res/8G.ttf`，授权全文在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`；APK 较 1.1.0 增约 8 MB。P13 未改字体。P14 起门牌主字「拾光」改用 Ma Shan Zheng 手写体（ShiguangFonts.Hand，5,857,936 B，OFL 1.1，`assets/fonts/ofl-mashanzheng.txt`）；P15 起门板四入口（时光轴/订阅/盒子/设置）也用手写体直接写门板（四块黑板全拆）。P16 未改字体/主题/数据层（schema 仍 v4）。
+> 字体：P12 起打包 LXGW WenKai TC Regular（SIL OFL 1.1，13,110,528 B），release 内资源压成 `res/8G.ttf`，授权全文在 `assets/fonts/ofl-lxgw-wenkai-tc.txt`；APK 较 1.1.0 增约 8 MB。P13 未改字体。P14 起门牌主字「拾光」改用 Ma Shan Zheng 手写体（ShiguangFonts.Hand，5,857,936 B，OFL 1.1，`assets/fonts/ofl-mashanzheng.txt`）；P15 起门板四入口（时光轴/订阅/盒子/设置）也用手写体直接写门板（四块黑板全拆）。P16 未改字体/主题/数据层。**2.0.0（P17）**：Room schema 升到 **v5**（`MIGRATION_4_5`：`import_jobs` / `import_batches` / `tasks`），字体未改。
 
 ## 从哪里读起
 

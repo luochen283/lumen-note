@@ -5,7 +5,14 @@
   "scope": {
     "include": [
       "docs",
-      "README.md"
+      "README.md",
+      "../P17-plan/2.0-计划.md",
+      "../P17-plan/2.0-后端-实现.md",
+      "../P17-plan/jar.html",
+      "../P17-plan/door-bottom.html",
+      "../P17-plan/rabit5-storyboard.html",
+      "../P17-plan/rabit5-frames.json",
+      "../P17-plan/README.md"
     ],
     "exclude": [
       "docs/DOCS-INDEX.md",
@@ -15,12 +22,12 @@
   "quickref": [
     {
       "q": "现在做到哪了 / 下一步做什么",
-      "a": "P0–P16 已交付，1.6.0 已签名出包（2026-12-25）。先读 docs/00 §0 的现状与证据；P16 设计口径见 docs/04 §21（主界面右→左滑唤起文档关联），P15 见 §20（性能续查/阴阳屏/门板手写菜单），P14 见 §19，P13 见 §18，P12 见 §17，P11 见 §16，P10 见 §15（关联=组）",
+      "a": "2.0.0（P17）已构建出包（未提交、未真机验）：B1–B4 与 F1–F7 已落代码，版本 2.0.0 / versionCode 9，Room schema v5；上一版 1.6.0（P0–P16）仍留存。先读 docs/00 §0 的现状与证据；2.0 设计口径见 docs/04 §22，计划见 P17-plan/2.0-计划.md、后端实现见 P17-plan/2.0-后端-实现.md；P16 设计口径见 docs/04 §21（主界面右→左滑唤起文档关联），P15 见 §20，P14 见 §19，P13 见 §18，P12 见 §17，P11 见 §16，P10 见 §15（关联=组）",
       "ref": "D-001"
     },
     {
       "q": "本机能不能构建 Android",
-      "a": "能（P0–P16 全程实测）。JDK 21 + SDK platform 37.2 + Gradle 9.9.2 都在 D:\\toolchain；开发机侧没有真机 / 没有模拟器",
+      "a": "能（P0–P17 全程实测；2.0.0 已出 debug + 签名 release 双包：单测 331 用例 / 33 套件 / 0 失败，lint 0 errors / 5 warnings）。JDK 21 + SDK platform 37.2 + Gradle 9.9.2 都在 D:\\toolchain；开发机侧没有真机 / 没有模拟器",
       "ref": "D-004"
     },
     {
@@ -40,7 +47,7 @@
     },
     {
       "q": "内存与存储安全怎么保证",
-      "a": "响应流式 4 MiB、正文 1 MiB、便签 200k、列表 LIMIT 300、快照单文件 4 MiB + .tmp→原子换名 + sha256 + 200 MiB 配额 LRU、导出走 SAF、崩溃日志 8×256 KiB；项目自身无 JNI，但依赖带入 2 个 .so",
+      "a": "响应流式 4 MiB、正文 1 MiB、便签 200k、列表 LIMIT 300、快照 .tmp→原子换名 + sha256 + 配额 LRU（默认单张 4 MiB / 总量 200 MiB；2.0 起可配：单张 1–64 MB、总量 16–4096 MB、quota≥max×4）、导出走 SAF、崩溃日志 8×256 KiB；项目自身无 JNI，但依赖带入 2 个 .so",
       "ref": "D-010"
     },
     {
@@ -55,12 +62,12 @@
     },
     {
       "q": "踩过哪些坑 / 否决过什么方案",
-      "a": "91 个坑（K1–K91；P16 新增 K90–K91）+ 10 条岔路（F1–F10，含否决理由）+ 6 项待决（Q1–Q6，已全部关闭）+ 追踪路径 T1",
+      "a": "91 个坑（K1–K91；P16 新增 K90–K91；2.0 给 K19/K52 补了 TaskQueue 重试口径）+ 10 条岔路（F1–F10，含否决理由）+ 6 项待决（Q1–Q6，已全部关闭）+ 追踪路径 T1",
       "ref": "D-006"
     },
     {
       "q": "能跑模拟器吗 / 有真机吗",
-      "a": "开发机侧都没有。Hyper-V 与 WHPX 均 Disabled，无 emulator 包、无 AVD、adb devices 为空；本轮用户真机反馈来自其自装的 1.5.0，修复后的 1.6.0 尚未真机验证。真机清单已写（D-008 有效 87 项待执行 = 1–20、24–30、32–91；21–23 已作废，31 已随 P9 作废），验机装已签名的 dist/shiguang-1.6.0-release.apk",
+      "a": "开发机侧都没有。Hyper-V 与 WHPX 均 Disabled，无 emulator 包、无 AVD、adb devices 为空；2.0.0 已出包（未提交、未真机验证），上一版 1.6.0 仍留存。真机清单已写（D-008 有效 96 项待执行 = 1–20、24–30、32–100；21–23 已作废，31 已随 P9 作废；92–100 为 2.0 新增），验机装已签名的 dist/shiguang-2.0.0-release.apk",
       "ref": "D-004"
     },
     {
@@ -75,7 +82,7 @@
     },
     {
       "q": "怎么验收真机",
-      "a": "按 docs/DEVICE_TEST.md 的有效 87 项做（1–20、24–30、32–91；21–23 已作废，31 已随 P9 作废；P16 新增 90–91，P15 的 86–89）；装 dist/shiguang-1.6.0-release.apk（已签名），要日志用 debug 包；每项留截图 / logcat / DB 证据",
+      "a": "按 docs/DEVICE_TEST.md 的有效 96 项做（1–20、24–30、32–100；21–23 已作废，31 已随 P9 作废；P16 新增 90–91，P17/2.0 新增 92–100 含 v4→v5 迁移）；装 dist/shiguang-2.0.0-release.apk（已签名），要日志用 debug 包；每项留截图 / logcat / DB 证据",
       "ref": "D-008"
     },
     {
@@ -85,6 +92,19 @@
     }
   ],
   "routes": [
+    {
+      "name": "P17 原始文档（2.0 的原文：计划 / 后端实现 / 画稿）",
+      "order": [
+        "P-001",
+        "P-002",
+        "P-003",
+        "P-004",
+        "P-005",
+        "P-006",
+        "P-007"
+      ],
+      "note": "2.0 的原始文档（原文，不是转述）。先 2.0-计划（含用户原话）、后端实现、视觉画稿（HTML 草稿）。动 2.0 前先读这几份。"
+    },
     {
       "name": "接手继续写代码（最常见）",
       "order": [
@@ -103,7 +123,7 @@
         "D-001",
         "D-008"
       ],
-      "note": "先看判据表（第五节），再对照设计口径逐条核，确认里程碑表里「已验收」的行都有命令输出，最后按真机清单（有效 87 项）逐项执行。"
+      "note": "先看判据表（第五节），再对照设计口径逐条核，确认里程碑表里「已验收」的行都有命令输出，最后按真机清单（有效 96 项）逐项执行。"
     },
     {
       "name": "追查某个决定的来历",
@@ -139,14 +159,14 @@
       "path": "docs/00-断点与续作入口.md",
       "series": "D",
       "kind": "checkpoint",
-      "summary": "唯一续作入口：当前状态、里程碑表、代码地图、新坑、决策表、下一步、六条禁令（P16 / 1.6.0 交付）",
+      "summary": "唯一续作入口：当前状态、里程碑表、代码地图、新坑、决策表、下一步、六条禁令（2.0.0 已出包；未提交、真机未验；页头挂 2.0 原始文档 P-001–P-007；§0-新 12-29 晚断点：删兔子动画/多选删除）",
       "authority": "current",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 128869,
-      "sha256_12": "54a233d338ab",
-      "updated": "2026-12-25"
+      "bytes": 141628,
+      "sha256_12": "519035cd8817",
+      "updated": "2026-12-29"
     },
     {
       "id": "D-002",
@@ -172,9 +192,9 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 5517,
-      "sha256_12": "ab4d025c8def",
-      "updated": "2026-12-23"
+      "bytes": 5528,
+      "sha256_12": "62b4e4dce4b7",
+      "updated": "2026-12-27"
     },
     {
       "id": "D-004",
@@ -195,14 +215,14 @@
       "path": "docs/04-设计口径.md",
       "series": "D",
       "kind": "design",
-      "summary": "唯一设计权威（P13 后按实现校正）：不变量、模块结构、数据模型、采集管线、抓取约束、注册制、安全、UI、测试口径、P7（§12）、P8（§13）、P9（§14）、P10 关联=组与 1.0 签名（§15）、P11 缓冲区/手势/锚点/Jina/Markdown/草稿（§16）、P12 抽屉返回/打包字体/门灯铃爬山虎/兔子三阶段（§17）、P13 性能与主题窗口/门灯铃/藤叶/兔子安全区/鸟乌鸦（§18）、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板（§19）、P15 性能续查/阴阳屏/门板手写菜单（§20）、P16 主界面右→左滑唤起关联（§21）",
+      "summary": "唯一设计权威（P13 后按实现校正）：不变量、模块结构、数据模型、采集管线、抓取约束、注册制、安全、UI、测试口径、P7（§12）、P8（§13）、P9（§14）、P10 关联=组与 1.0 签名（§15）、P11 缓冲区/手势/锚点/Jina/Markdown/草稿（§16）、P12 抽屉返回/打包字体/门灯铃爬山虎/兔子三阶段（§17）、P13 性能与主题窗口/门灯铃/藤叶/兔子安全区/鸟乌鸦（§18）、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板（§19）、P15 性能续查/阴阳屏/门板手写菜单（§20）、P16 主界面右→左滑唤起关联（§21）；2.0（P17）B1–B4 / F1–F7 已出 2.0.0（§22；未提交、真机未验）；§22.4 12-28 追改、§22.5 深夜二改（F4 兔子 v5 128°、34dp 罐层次）；§22.6 12-29 三改（删兔子动画，改标准单选/多选删除）",
       "authority": "current",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 143809,
-      "sha256_12": "d2fc1e57b955",
-      "updated": "2026-12-25"
+      "bytes": 159776,
+      "sha256_12": "023e94b31715",
+      "updated": "2026-12-29"
     },
     {
       "id": "D-006",
@@ -214,9 +234,9 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 100623,
-      "sha256_12": "be65e321db05",
-      "updated": "2026-12-25"
+      "bytes": 100858,
+      "sha256_12": "e2c30b3b3479",
+      "updated": "2026-12-27"
     },
     {
       "id": "R-001",
@@ -253,28 +273,28 @@
       "path": "README.md",
       "series": "D",
       "kind": "reference",
-      "summary": "工程门面：一句话定位、当前状态（1.6.0 / P0–P16）、从哪读起、文档制度入口",
+      "summary": "工程门面：一句话定位、当前状态（2.0.0 已出包；上一版 1.6.0）、从哪读起、文档制度入口",
       "authority": "supporting",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 3561,
-      "sha256_12": "9870243c8c97",
-      "updated": "2026-12-25"
+      "bytes": 4607,
+      "sha256_12": "25a8bdaebb32",
+      "updated": "2026-12-29"
     },
     {
       "id": "D-008",
       "path": "docs/DEVICE_TEST.md",
       "series": "D",
       "kind": "report",
-      "summary": "真机验收清单：有效 87 项（1–20、24–30、32–91；21–23 已作废，31 已随 P9 作废；50–64 为 P11 新增，65–72 为 P12 新增，73–79 为 P13 新增，80–85 为 P14 新增，86–89 为 P15 新增，90–91 为 P16 新增）操作/预期/证据、安装与 logcat 命令、记录表；开发机侧无设备时全部待做（1.6.0 未真机验证，用户反馈来自 1.5.0）",
+      "summary": "真机验收清单：有效 96 项（1–20、24–30、32–100；21–23 已作废，31 已随 P9 作废；50–64 为 P11 新增，65–72 为 P12 新增，73–79 为 P13 新增，80–85 为 P14 新增，86–89 为 P15 新增，90–91 为 P16 新增，92–100 为 P17/2.0 新增）操作/预期/证据、安装与 logcat 命令、记录表；开发机侧无设备时全部待做（1.6.0、2.0.0 均未真机验证）；12-28 追改与深夜 v5 已改 72 项口径；12-29 56 项改选择态删除口径、72/77 作废",
       "authority": "supporting",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 37939,
-      "sha256_12": "00a9c90e6136",
-      "updated": "2026-12-25"
+      "bytes": 44053,
+      "sha256_12": "742b25e686ab",
+      "updated": "2026-12-29"
     },
     {
       "id": "D-009",
@@ -300,23 +320,121 @@
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 10587,
-      "sha256_12": "0dadccde7422",
-      "updated": "2026-12-23"
+      "bytes": 10629,
+      "sha256_12": "d5e33394a168",
+      "updated": "2026-12-27"
     },
     {
       "id": "D-011",
       "path": "docs/DEBUGGING.md",
       "series": "D",
       "kind": "reference",
-      "summary": "排查手册：观测手段、traceId 定位链、17 个错误码→阶段、adb 拉库、常见现象（含 P7 四条、P8 三条、P9 五条、P10 四条、P11 缓冲区/草稿/锚点/快照/Jina、P12 抽屉/系统返回/字体/门牌/灯/兔子/藤蔓、P13 主题窗口/性能/乌鸦/兔子安全区/门灯铃等、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板、P15 性能续查/阴阳屏/门板手写菜单）、证据口径、P16 主界面右→左滑/小手图标核对",
+      "summary": "排查手册：观测手段、traceId 定位链、17 个错误码→阶段、adb 拉库、常见现象（含 P7 四条、P8 三条、P9 五条、P10 四条、P11 缓冲区/草稿/锚点/快照/Jina、P12 抽屉/系统返回/字体/门牌/灯/兔子/藤蔓、P13 主题窗口/性能/乌鸦/兔子安全区/门灯铃等、P14 性能层隔离/门铃镜像/门牌手写体/下方黑板、P15 性能续查/阴阳屏/门板手写菜单）、证据口径、P16 主界面右→左滑/小手图标核对；2.0 B4 起 ENQUEUED/订阅刷新/进程被杀改看 tasks 行与 TaskWorker",
       "authority": "supporting",
       "status": "current",
       "superseded_by": null,
       "duplicate_of": null,
-      "bytes": 24794,
-      "sha256_12": "8c44b6163611",
-      "updated": "2026-12-24"
+      "bytes": 25015,
+      "sha256_12": "d02e98793a88",
+      "updated": "2026-12-27"
+    },
+    {
+      "id": "P-001",
+      "path": "../P17-plan/2.0-计划.md",
+      "series": "P",
+      "kind": "design",
+      "summary": "P17 原始文档（原文）：2.0 计划——用户 12-27 原话 + B1–B4 / F1–F7 方案与判据。动 2.0 前先读",
+      "authority": "current",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 18031,
+      "sha256_12": "9bf3b71fd759",
+      "updated": "2026-12-28"
+    },
+    {
+      "id": "P-002",
+      "path": "../P17-plan/2.0-后端-实现.md",
+      "series": "P",
+      "kind": "report",
+      "summary": "P17 原始文档（原文）：2.0 后端 B1–B4 实现笔记（默认口径、证据）",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 12902,
+      "sha256_12": "8ba81838e076",
+      "updated": "2026-12-28"
+    },
+    {
+      "id": "P-003",
+      "path": "../P17-plan/jar.html",
+      "series": "P",
+      "kind": "design",
+      "summary": "P17 原始文档（画稿）：F7 顶栏 / 玻璃标本罐视觉规格（四态 + 顶栏 420dp）",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 50468,
+      "sha256_12": "97dfd971763a",
+      "updated": "2026-12-28"
+    },
+    {
+      "id": "P-004",
+      "path": "../P17-plan/door-bottom.html",
+      "series": "P",
+      "kind": "design",
+      "summary": "P17 原始文档（画稿）：F1 门板底部 v18（= door-bottom-final.html）",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 17465,
+      "sha256_12": "11cf337cffee",
+      "updated": "2026-12-28"
+    },
+    {
+      "id": "P-005",
+      "path": "../P17-plan/rabit5-storyboard.html",
+      "series": "P",
+      "kind": "design",
+      "summary": "P17 原始文档（画稿）：F4 兔子 v5 轨迹 26 帧（620–1640ms）",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 92218,
+      "sha256_12": "dcd1aa33ea3c",
+      "updated": "2026-12-28"
+    },
+    {
+      "id": "P-006",
+      "path": "../P17-plan/rabit5-frames.json",
+      "series": "P",
+      "kind": "reference",
+      "summary": "P17 原始文档（画稿数据）：F4 兔子 v5 26 帧数值轨迹（x/y/tilt/spread/scale/alpha）",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 3760,
+      "sha256_12": "3852d373b171",
+      "updated": "2026-12-28"
+    },
+    {
+      "id": "P-007",
+      "path": "../P17-plan/README.md",
+      "series": "P",
+      "kind": "reference",
+      "summary": "P17-plan 档案说明：原始文档清单（原始计划 / 画稿 / 旧稿）",
+      "authority": "supporting",
+      "status": "current",
+      "superseded_by": null,
+      "duplicate_of": null,
+      "bytes": 1712,
+      "sha256_12": "b7a4dd034d61",
+      "updated": "2026-12-28"
     }
   ]
 }

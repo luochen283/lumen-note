@@ -6,7 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import dev.lumen.note.core.capture.CaptureService
 import dev.lumen.note.core.capture.NoteModule
 import dev.lumen.note.core.data.CategoryRepositoryImpl
-import dev.lumen.note.core.data.ExportBundle
+import dev.lumen.note.core.data.ExportDocument
+import dev.lumen.note.core.data.ExportJson
 import dev.lumen.note.core.data.ExportService
 import dev.lumen.note.core.data.ItemRepositoryImpl
 import dev.lumen.note.core.data.ShiguangDatabase
@@ -267,12 +268,14 @@ class P5LayerTest {
 
         // 用真反序列化验证，而不是「JSON 里包含某个子串」：
         // 后者对「转义写错但恰好没破坏结构」的情形无感。
-        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<ExportBundle>(result.json)
-        assertEquals(1, decoded.schema)
-        assertEquals(9_000L, decoded.exportedAt)
-        assertEquals(trickyBody, decoded.items.single().body)
-        assertEquals(item.title, decoded.items.single().title)
-        assertEquals(cat.id, decoded.categories.single().id)
+        // 2.0 · B1：v2 文档（schema 2）——外层多 app/counts/sha256/payload。
+        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<ExportDocument>(result.json)
+        assertEquals(2, decoded.schema)
+        assertEquals("1970-01-01T00:00:09Z", decoded.exportedAt)
+        assertEquals(trickyBody, decoded.payload.items.single().body)
+        assertEquals(item.title, decoded.payload.items.single().title)
+        assertEquals(cat.id, decoded.payload.categories.single().id)
+        assertEquals(decoded.sha256, ExportJson.payloadSha256(decoded.payload))
     }
 
     @Test
@@ -289,6 +292,7 @@ class P5LayerTest {
 
         assertEquals(ExportService.EXPORT_ITEM_LIMIT, result.itemCount)
         assertTrue("超过上限必须标 truncated，界面据此提示用户", result.truncated)
+        assertEquals("截断不再静默：要给总数，能说出「共 N 条，只导出前 5000」", over, result.totalItemCount)
     }
 
     @Test
@@ -300,12 +304,12 @@ class P5LayerTest {
         items.softDelete(deleted.id, now = 7_000).getOrThrow()
 
         val result = ExportService(db).exportJson(exportedAt = 8_000)
-        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<ExportBundle>(result.json)
+        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<ExportDocument>(result.json)
 
-        assertEquals("备份不该悄悄丢掉回收站里的东西", 2, decoded.items.size)
-        val restoredDeleted = decoded.items.single { it.id == deleted.id }
+        assertEquals("备份不该悄悄丢掉回收站里的东西", 2, decoded.payload.items.size)
+        val restoredDeleted = decoded.payload.items.single { it.id == deleted.id }
         assertEquals(7_000L, restoredDeleted.deletedAt)
-        assertNull(decoded.items.single { it.id == alive.id }.deletedAt)
+        assertNull(decoded.payload.items.single { it.id == alive.id }.deletedAt)
     }
 
     // -------------------------------------------------------- ⑤ 存储用量
@@ -354,9 +358,9 @@ class P5LayerTest {
         db.itemDao().insert(item.toEntity())
 
         val decoded = Json { ignoreUnknownKeys = true }
-            .decodeFromString<ExportBundle>(ExportService(db).exportJson(0).json)
+            .decodeFromString<ExportDocument>(ExportService(db).exportJson(0).json)
 
-        assertEquals("deadbeef", decoded.items.single().traceId)
+        assertEquals("deadbeef", decoded.payload.items.single().traceId)
     }
 
     // --------------------------------------------------- ⑦ 便签正文上限（P5 补）

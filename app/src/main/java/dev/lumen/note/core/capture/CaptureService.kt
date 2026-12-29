@@ -25,7 +25,7 @@ import dev.lumen.note.core.schedule.CaptureStatistics
  * 本类**不做**以下事，各有归属：
  * - 不解析原文 → [UrlDetector]；
  * - 不碰界面状态 → ViewModel；
- * - 不抓网页 → P4 的 `FetchSnapshotWorker`（本类只写 `PENDING` 占位行）；
+ * - 不抓网页 → 2.0 的 `TaskWorker` + `TaskQueue`（本类只写 `PENDING` 占位行）；
  * - 不排后台任务 → 调度面 [CaptureScheduler]（P7 从 `onLinkSaved` 回调提成接口）；
  * - 不记账 → 统计面 [CaptureStatistics]（P7）。
  *

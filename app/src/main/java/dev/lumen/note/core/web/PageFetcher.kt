@@ -1,5 +1,6 @@
 package dev.lumen.note.core.web
 
+import dev.lumen.note.core.data.SnapshotLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
@@ -22,7 +23,8 @@ import java.util.concurrent.TimeUnit
  *
  * 三条硬约束，每条都对应一个错误码：
  *
- * 1. **流式读 + 4 MiB 上限**。不能用 `response.body.string()`：那会先把整包读进内存再判断大小，
+ * 1. **流式读 + 上限**（默认 4 MiB；P17 起由注入的 [limits] 的 `maxBytes` 覆盖）。不能用
+ *    `response.body.string()`：那会先把整包读进内存再判断大小，
  *    一个 500 MB 的响应足以把进程打死。这里边读边累加，超了立刻断开。
  * 2. **重定向 ≤ 5 跳**。OkHttp 自己的上限是 20，不能靠它；用拦截器数 `priorResponse` 链长度，
  *    超了抛 `ProtocolException`，再翻成 `TOO_MANY_REDIRECTS`。为什么要在意：
@@ -46,6 +48,13 @@ class PageFetcher(
      * 所以：生产拦、测试放，且**明文拦截本身有独立用例覆盖**，不靠测试路径来验。
      */
     private val cleartextAllowed: Boolean = false,
+    /**
+     * P17：每次抓取现读的设置限额。注入的 `suspend () -> SnapshotLimits` 与 `FetchPipeline.limits`
+     * 同一个形状（`AppContainer` 从 prefs 取）；每次 [fetch] 都重新调用，用户改完设置下一条就生效。
+     * null = 没注入（旧测试 / 旧调用方）→ 退回构造参数 [maxBodyBytes]（4 MiB 的旧常量）。
+     * 取值：`limits?.invoke()?.maxBytes ?: maxBodyBytes`。
+     */
+    private val limits: (suspend () -> SnapshotLimits)? = null,
 ) {
 
     sealed interface Outcome {
@@ -70,6 +79,8 @@ class PageFetcher(
     }
 
     suspend fun fetch(url: String): Outcome = withContext(Dispatchers.IO) {
+        // P17：每次抓取现读设置限额；没注入 limits 时退回构造参数 maxBodyBytes（旧测试的 4 MiB 常量）。
+        val maxBytes = limits?.invoke()?.maxBytes ?: maxBodyBytes
         if (!startsWithHttp(url)) {
             return@withContext Outcome.Failure(FetchErrorCode.BAD_SCHEME)
         }
@@ -147,12 +158,12 @@ class PageFetcher(
                     )
                 }
 
-                val read = readCapped(body)
+                val read = readCapped(body, maxBytes)
                 if (read == null) {
                     return@withContext Outcome.Failure(
                         FetchErrorCode.TOO_LARGE,
                         httpStatus = status,
-                        detail = "超过 $maxBodyBytes 字节",
+                        detail = "超过 $maxBytes 字节",
                     )
                 }
 
@@ -207,9 +218,9 @@ class PageFetcher(
      * 缓冲区按 8 KiB 一档增长而不是一次 `ByteArray(size)`：后者在 `contentLength` 撒谎
      * （声明 3 KB 实际给 4 GB）时会直接 OOM——那种响应正是这套上限要防的东西。
      */
-    private fun readCapped(body: okhttp3.ResponseBody): ByteArray? {
+    private fun readCapped(body: okhttp3.ResponseBody, maxBytes: Long): ByteArray? {
         val declared = body.contentLength()
-        if (declared > maxBodyBytes) return null
+        if (declared > maxBytes) return null
 
         val out = ByteArrayOutputStream(if (declared > 0) declared.toInt().coerceAtMost(64 * 1024) else 16 * 1024)
         val buffer = ByteArray(BUFFER_SIZE)
@@ -217,7 +228,7 @@ class PageFetcher(
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
-                if (out.size().toLong() + n > maxBodyBytes) return null
+                if (out.size().toLong() + n > maxBytes) return null
                 out.write(buffer, 0, n)
             }
         }

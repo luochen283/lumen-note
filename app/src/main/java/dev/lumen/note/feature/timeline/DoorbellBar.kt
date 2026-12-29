@@ -82,11 +82,13 @@ fun DoorbellBell(
     nowMillis: Long,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    /** P17 · B3：下一只访客的停栖开始时刻。null = 走旧的 wall-clock 取模（只给旧语义测试）。 */
+    visitAt: Long? = null,
 ) {
     // P9：深色模式换「西式灯 + 乌鸦」。判据用背景相对亮度（不是 isSystemInDarkTheme：
     // 设置里的「深色」是显式 ThemeMode.DARK，跟系统无关）。
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val pose = BirdVisit.poseAt(nowMillis)
+    val pose = if (visitAt != null) BirdVisit.poseAt(nowMillis, visitAt) else BirdVisit.poseAt(nowMillis)
     val perched = pose.perching
     val visitorDesc = if (dark) "灯上停着乌鸦" else "轴上有只鸟"
 
@@ -179,7 +181,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVisitBird(
     h: Float,
 ) {
     if (!pose.visibel || pose.alpha <= 0f) return
-    val sprite = if (dark) CrowSprite.image() else BirdSprite.image()
+    // F5：按 [BirdPose.wingFrame] 取两帧翅膀之一（停栖时恒为 0 = 合）。
+    val sprite = if (dark) CrowSprite.image(pose.wingFrame) else BirdSprite.image(pose.wingFrame)
     val dstW = VISIT_BIRD_WIDTH_DP.dp.toPx().roundToInt()
     val dstH = (dstW * sprite.height) / sprite.width
     // 停点：深色在灯顶盖上沿（乌鸦），浅色在墙座伸出的托架上沿（小鸟）。
@@ -202,18 +205,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVisitBird(
     val y: Float
     when (pose.mood) {
         BirdMood.FLING_IN -> {
-            // x 用 cubicOut 先快后慢，y 用 quadIn 轻轻加速落下；arc 只添一点上扬曲线
-            val kx = Ease.cubicOut(pose.progress)
-            val ky = Ease.quadIn(pose.progress)
-            val arc = 4f * pose.progress * (1f - pose.progress)
-            x = offX + (perchX - offX) * kx
-            y = offY + (perchY - offY) * ky + dstH * 0.25f * arc
+            // F5 速度曲线：起飞快 → 中段匀 → 落点前减速；弧线只添一点上扬曲线。
+            val k = Motion.birdFlightEase(pose.progress)
+            val arc = 4f * k * (1f - k)
+            x = offX + (perchX - offX) * k
+            y = offY + (perchY - offY) * k + dstH * 0.25f * arc
         }
         BirdMood.FLING_OUT -> {
-            val kx = Ease.quadIn(pose.progress)
-            val ky = Ease.quadIn(pose.progress)
-            x = perchX + (exitX - perchX) * kx
-            y = perchY + (exitY - perchY) * ky - dstH * 0.35f * (4f * pose.progress * (1f - pose.progress))
+            val k = Motion.birdFlightEase(pose.progress)
+            x = perchX + (exitX - perchX) * k
+            y = perchY + (exitY - perchY) * k - dstH * 0.35f * (4f * k * (1f - k))
         }
         BirdMood.PERCHED -> {
             x = perchX

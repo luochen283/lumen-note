@@ -49,7 +49,7 @@
 | 抓取覆盖用户编辑 | `applyCapture` 带 `expectedUpdatedAt` 条件；行数为 0 时**再查一次行还在不在**，在 → 只认领快照（`FieldsOnly`），不在 → `ItemGone` 并让调用方删快照 | `FetchPipelineTest`：`用户先改过时只认领快照不覆盖正文`、`抓取期间条目被删时清理孤儿快照` | 已测 |
 | 写方法抛异常炸 UI | 仓库写方法一律返回 `Result`，受影响行数为 0 即失败；模块异常由 `CaptureService.submit` 捕获并落日志 | `CaptureLayerTest`：`被拒绝的输入返回 Failed 且不写库`；`CategoryLayerTest`：`移入不存在的条目返回失败而不是抛异常` | 已测 |
 | 读取时序 | `collectAsStateWithLifecycle`；盒子计数用一次 `combine` 给出，避免中间帧 | 代码位置；无界面时序用例 | 部分已测 |
-| 进程被杀遗留 `PENDING` | WorkManager 持久调度；`Application.onCreate` 调 `reschedulePendingFetches`（上限 20 条/次） | 代码位置；无设备验证 | **未验证（无设备）** |
+| 进程被杀遗留 `PENDING` | `tasks` outbox 持久化 PENDING 行 + WorkManager 唤醒；`Application.onCreate` 调 `IngestionRouter.reschedulePending`（上限 20 条/次） | 代码位置；无设备验证 | **未验证（无设备）** |
 
 ---
 

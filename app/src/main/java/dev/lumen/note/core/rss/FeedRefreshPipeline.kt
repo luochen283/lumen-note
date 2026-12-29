@@ -117,6 +117,10 @@ class FeedRefreshPipeline(
         val written = snapshots.write(entry.id, html, limits().maxBytes)
         if (written.isFailure) return false
         val ref = written.getOrThrow()
-        return feeds.attachSnapshot(entry.id, ref.fileName, ref.sha256, ref.bytes).isSuccess
+        val attached = feeds.attachSnapshot(entry.id, ref.fileName, ref.sha256, ref.bytes).isSuccess
+        // P17：成功写快照后按总配额清最旧快照。以前只有 FetchPipeline 调 prune，
+        // 订阅刷新只写不清，配额只在手动抓取时生效。失败不影响本次结果（同 FetchPipeline 口径）。
+        snapshots.prune(limits().quotaBytes)
+        return attached
     }
 }

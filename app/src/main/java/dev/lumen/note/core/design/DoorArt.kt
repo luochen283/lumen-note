@@ -52,8 +52,20 @@ val DAY_BELL_ARM_Y: Float = 0.27f
 /**
  * P14：下裙板内凹板的阴影 alpha（旧版是 `ink.shad` 原样 0.42 的实心深块 → 像大黑板）。
  * 降到 0.16 后是「比门木色略深一点的凹板」，不再是一块黑板。`P14LayerTest` 守住这条。
+ *
+ * P17 · F1（12-28）起这块「整块凹板填色」不再使用（改成一圈 AO 渐变带）；常量保留，
+ * 以免 P14LayerTest 的回归口径消失。
  */
 internal const val DOOR_LOWER_PANEL_SHADE_ALPHA: Float = 0.16f
+
+/** P17 · F1：门板底部台阶级数（验收判据：深浅两套主题下都能数出 6 级，且没有贯通竖线）。 */
+const val DOOR_BOTTOM_STEP_COUNT: Int = 6
+
+/**
+ * P17 · F1：6 级台阶之间 5 个间距的递减权重（1.0 / 0.9 / 0.8 / 0.7 / 0.6）。
+ * 越靠下越密，读成「一层层压下去的板」，而不是四条等距横线。
+ */
+val DOOR_BOTTOM_STEP_WEIGHTS: List<Float> = listOf(1.0f, 0.9f, 0.8f, 0.7f, 0.6f)
 
 /**
  * P14：浅色门铃左右镜像后，小鸟在横臂上的停点（w 的比例，鸟贴图左缘的锚）。
@@ -236,21 +248,16 @@ fun DrawScope.drawConservatoryDoor(ink: DoorInk) {
     drawLine(ink.shad, Offset(outerL + u, outerT + h * 0.030f), Offset(outerR - u, outerT + h * 0.030f), strokeWidth = u * 1.1f)
     drawLine(ink.hl.copy(alpha = 0.45f), Offset(outerL + u * 2f, outerT + h * 0.033f), Offset(outerR - u * 2f, outerT + h * 0.033f), strokeWidth = u * 0.7f)
 
-    // ---- 木框线脚：左门梃 / 右门梃 / 上横档 / 下横档 ----
-    drawLine(ink.hl, Offset(outerL + u * 2.0f, outerT + h * 0.045f), Offset(outerL + u * 2.0f, outerB - h * 0.025f), strokeWidth = u * 1.3f, cap = StrokeCap.Round)
-    drawLine(ink.shad, Offset(stileL - u * 0.8f, glassT - h * 0.015f), Offset(stileL - u * 0.8f, panelB + h * 0.010f), strokeWidth = u * 1.1f)
-    drawLine(ink.shad, Offset(outerR - u * 1.8f, outerT + h * 0.045f), Offset(outerR - u * 1.8f, outerB - h * 0.025f), strokeWidth = u * 1.1f)
+    // ---- 木框线脚 ----
+    // P17 · F1（12-28 用户反馈「竖线需要去掉」）：门梃上的贯通竖线（左门梃内缘一直
+    // 划到 panelB、右门梃的 1.1u 竖线、左右四条贯通木纹）全部撤掉——它们把门竖着切成几条。
+    // 只留玻璃内缘两条短竖线（上端不在木框上，只在玻璃边上）：
+    drawLine(ink.shad, Offset(stileL - u * 0.8f, glassT - h * 0.015f), Offset(stileL - u * 0.8f, glassB + u * 1.2f), strokeWidth = u * 1.1f)
     drawLine(ink.hl.copy(alpha = 0.55f), Offset(stileR + u * 1.4f, glassT + h * 0.010f), Offset(stileR + u * 1.4f, glassB - h * 0.010f), strokeWidth = u * 1.1f, cap = StrokeCap.Round)
-    drawLine(ink.hl, Offset(stileL, glassB + u * 1.5f), Offset(stileR, glassB + u * 1.5f), strokeWidth = u * 1.2f, cap = StrokeCap.Round)
-    drawLine(ink.shad, Offset(stileL, panelB + u * 2.0f), Offset(stileR, panelB + u * 2.0f), strokeWidth = u * 1.0f)
+    // 下横档上下的收口线；底部 4 条等距横线已由 P17 · F1 的 6 级台阶取代（在裙板填充之后画，避免被木色盖掉）。
     drawLine(ink.shad, Offset(stileL - u, panelT - u * 0.6f), Offset(stileR + u, panelT - u * 0.6f), strokeWidth = u * 1.2f)
-    drawLine(ink.hl, Offset(stileL + u * 2f, panelT + u * 1.2f), Offset(stileR - u * 2f, panelT + u * 1.2f), strokeWidth = u * 1.0f, cap = StrokeCap.Round)
 
-    // ---- 木纹：门梃竖纹、门头/裙板横纹 ----
-    drawGrainLine(ink.grain, u * 0.9f, outerL + doorW * 0.026f, outerT + h * 0.06f, outerL + doorW * 0.026f, outerB - h * 0.035f, u * 1.1f, 5)
-    drawGrainLine(ink.grain, u * 0.8f, outerL + doorW * 0.048f, outerT + h * 0.13f, outerL + doorW * 0.048f, outerB - h * 0.10f, u * 0.9f, 4)
-    drawGrainLine(ink.grain, u * 0.9f, outerR - doorW * 0.026f, outerT + h * 0.07f, outerR - doorW * 0.026f, outerB - h * 0.04f, u * 1.1f, 5)
-    drawGrainLine(ink.grain, u * 0.8f, outerR - doorW * 0.050f, outerT + h * 0.14f, outerR - doorW * 0.050f, outerB - h * 0.12f, u * 0.9f, 4)
+    // ---- 木纹：门头两条横纹（门梃竖纹随贯通竖线一起撤掉）----
     drawGrainLine(ink.grain, u * 0.8f, outerL + doorW * 0.12f, outerT + h * 0.014f, outerR - doorW * 0.12f, outerT + h * 0.014f, u * 0.9f, 4)
     drawGrainLine(ink.grain, u * 0.8f, outerL + doorW * 0.15f, outerT + h * 0.024f, outerR - doorW * 0.15f, outerT + h * 0.024f, u * 0.9f, 4)
 
@@ -430,27 +437,49 @@ fun DrawScope.drawConservatoryDoor(ink: DoorInk) {
     val pR = stileR - glassW * 0.07f
     val pT = panelT + (panelB - panelT) * 0.12f
     val pB = panelB - (panelB - panelT) * 0.12f
-    drawRoundRect(
-        color = ink.shad.copy(alpha = DOOR_LOWER_PANEL_SHADE_ALPHA),
+
+    // P17 · F1（12-28 用户反馈「门板底部纵深要用更精细的方式」）：
+    // 记分板式的大凹板 + 描边 + 四条斜角线脚全部撤掉（它们把面板切成一圈生硬的方框），
+    // 改成「整块木面上用柔和的 AO 渐变压出一块凹进去的窗」，再做 6 级台阶。
+    // 所有明暗都是**渐变带**，不再有框线 / 贯通竖线。
+    val aoTop = (6.0f * u).coerceAtMost((pB - pT) * 0.25f)
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(ink.shad.copy(alpha = 0.12f), ink.shad.copy(alpha = 0f)),
+            startY = pT,
+            endY = pT + aoTop,
+        ),
         topLeft = Offset(pL, pT),
-        size = Size(pR - pL, pB - pT),
-        cornerRadius = CornerRadius(2f * u),
+        size = Size(pR - pL, aoTop),
     )
-    drawRoundRect(
-        color = ink.hl.copy(alpha = 0.50f),
-        topLeft = Offset(pL + u * 2.2f, pT + u * 2.2f),
-        size = Size(pR - pL - u * 4.4f, pB - pT - u * 4.4f),
-        cornerRadius = CornerRadius(1.6f * u),
-        style = Stroke(width = u * 0.8f),
+    val aoSide = 6.0f * u
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(ink.shad.copy(alpha = 0.09f), ink.shad.copy(alpha = 0f)),
+            startX = pL,
+            endX = pL + aoSide,
+        ),
+        topLeft = Offset(pL, pT),
+        size = Size(aoSide, pB - pT),
     )
-    // 凹板的斜角线脚（上/左压暗，下/右提亮）
-    val mit = glassW * 0.10f
-    drawLine(ink.shad.copy(alpha = 0.30f), Offset(pL, pT), Offset(pL + mit, pT + mit * 0.7f), strokeWidth = u * 1.0f)
-    drawLine(ink.shad.copy(alpha = 0.30f), Offset(pR, pT), Offset(pR - mit, pT + mit * 0.7f), strokeWidth = u * 1.0f)
-    drawLine(ink.hl.copy(alpha = 0.55f), Offset(pL, pB), Offset(pL + mit, pB - mit * 0.7f), strokeWidth = u * 0.9f)
-    drawLine(ink.hl.copy(alpha = 0.55f), Offset(pR, pB), Offset(pR - mit, pB - mit * 0.7f), strokeWidth = u * 0.9f)
-    drawGrainLine(ink.grain, u * 0.85f, pL + u * 6f, pT + (pB - pT) * 0.34f, pR - u * 6f, pT + (pB - pT) * 0.36f, u * 1.0f, 4)
-    drawGrainLine(ink.grain, u * 0.85f, pL + u * 8f, pT + (pB - pT) * 0.66f, pR - u * 8f, pT + (pB - pT) * 0.68f, u * 1.0f, 4)
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(ink.hl.copy(alpha = 0f), ink.hl.copy(alpha = 0.06f)),
+            startX = pR - aoSide,
+            endX = pR,
+        ),
+        topLeft = Offset(pR - aoSide, pT),
+        size = Size(aoSide, pB - pT),
+    )
+    // 木纹只在台阶上方那块平场里（v18 原型：0.30 / 0.62 是相对「台阶顶以上」那段，不是整块面板）——
+    // 之前按整块面板算，两条木纹会横着穿过台阶，被台阶的亮鼻线切成几截怪弧线。
+    val stepField = (pB - pT) * (1f - 0.58f)
+    drawGrainLine(ink.grain, u * 0.85f, pL + u * 6f, pT + stepField * 0.30f, pR - u * 6f, pT + stepField * 0.32f, u * 1.0f, 4)
+    drawGrainLine(ink.grain, u * 0.85f, pL + u * 8f, pT + stepField * 0.62f, pR - u * 8f, pT + stepField * 0.64f, u * 1.0f, 4)
+
+    // P17 · F1：门板底部纵深——6 级台阶（间距按 1.0 / 0.9 / 0.8 / 0.7 / 0.6 递减）。
+    // 台阶只占面板下面 58%（v18 原型 step_fill=0.58；上面 42% 是平场 + AO）。
+    drawDoorBottomSteps(ink, pL, pR, pB - (pB - pT) * 0.58f, pB, u)
 
     // ---- 左侧黄铜把手（参考图：把手在左、合页在右）：底板 + 锁孔 + 弯柄 ----
     drawDoorHandle(ink, w, h, u)
@@ -461,6 +490,97 @@ fun DrawScope.drawConservatoryDoor(ink: DoorInk) {
 
     // ---- 右上的爬山虎藤蔓（顶藤 + 沿右门梃爬下 + 卷须 + 五裂叶簇）----
     drawDoorIvy(ink)
+}
+
+/**
+ * P17 · F1：把门板底部 [top]..[bottom] 划成 6 级台阶的 (起点, 高度)。
+ *
+ * 前 5 级的高度按 [DOOR_BOTTOM_STEP_WEIGHTS]（1.0 → 0.6）递减；第 6 级取与最下一级
+ * 相同的 0.6，作为底缘收口。提成纯函数是为了让 `P17LayerTest` 能直接验证「6 级且越往下越密」。
+ */
+internal fun doorBottomStepBands(top: Float, bottom: Float): List<Pair<Float, Float>> {
+    if (bottom <= top) return emptyList()
+    val gaps = DOOR_BOTTOM_STEP_WEIGHTS
+    val bandWeights = gaps + gaps.last()
+    val unit = (bottom - top) / bandWeights.sum()
+    var y = top
+    return bandWeights.map { weight ->
+        val h = unit * weight
+        val band = y to h
+        y += h
+        band
+    }
+}
+
+/**
+ * P17 · F1：门板底部的 6 级台阶（12-28 用户反馈后的 v18 定稿，见 `P17-plan/door-bottom.html`）。
+ *
+ * 每级的结构（自上而下）：
+ * 1. 一条亮「鼻线」（台阶前缘，1.2u 的亮线）；
+ * 2. 鼻线下面 3dp 的**紧贴阴影**（从重到无的竖向渐变）；
+ * 3. 剩下的立面用很轻的竖向渐变（越往下越深）。
+ * 全部是填充/渐变，没有硬边隔线；明暗随主题取（深色下亮暗都收）。
+ */
+private fun DrawScope.drawDoorBottomSteps(
+    ink: DoorInk,
+    left: Float,
+    right: Float,
+    top: Float,
+    bottom: Float,
+    u: Float,
+) {
+    val bands = doorBottomStepBands(top, bottom)
+    if (bands.isEmpty() || right <= left) return
+    val width = right - left
+    val lipAlpha = if (ink.dark) 0.20f else 0.36f
+    val underLipAlpha = if (ink.dark) 0.30f else 0.22f
+    val riserAlpha = if (ink.dark) 0.20f else 0.11f
+    val underLip = 3.0f * u
+    bands.forEach { (bandTop, bandH) ->
+        val treadH = bandH * 0.30f
+        val riserH = bandH - treadH
+        // 1) 台阶前缘的亮鼻线
+        drawLine(
+            color = ink.hl.copy(alpha = lipAlpha),
+            start = Offset(left, bandTop),
+            end = Offset(right, bandTop),
+            strokeWidth = u * 1.2f,
+        )
+        // 2) 鼻线正下方的紧贴阴影
+        val shadowH = underLip.coerceAtMost(riserH)
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(ink.shad.copy(alpha = underLipAlpha), ink.shad.copy(alpha = 0f)),
+                startY = bandTop + treadH,
+                endY = bandTop + treadH + shadowH,
+            ),
+            topLeft = Offset(left, bandTop + treadH),
+            size = Size(width, shadowH),
+        )
+        // 3) 立面渐渐压暗到最后
+        val rest = riserH - shadowH
+        if (rest > 0.5f) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(ink.shad.copy(alpha = 0f), ink.shad.copy(alpha = riserAlpha)),
+                    startY = bandTop + treadH + shadowH,
+                    endY = bandTop + bandH,
+                ),
+                topLeft = Offset(left, bandTop + treadH + shadowH),
+                size = Size(width, rest),
+            )
+        }
+    }
+    // 台阶块的下沿再压一小条落影
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(ink.shad.copy(alpha = 0.16f), ink.shad.copy(alpha = 0f)),
+            startY = bottom,
+            endY = bottom + 4f * u,
+        ),
+        topLeft = Offset(left, bottom),
+        size = Size(width, 4f * u),
+    )
 }
 
 private fun DrawScope.drawDoorHandle(ink: DoorInk, w: Float, h: Float, u: Float) {

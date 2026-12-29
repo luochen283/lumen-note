@@ -20,11 +20,12 @@ interface CaptureScheduler {
 /**
  * 把网页 / RSS 排进各自的队列；便签没有后台活，不排。
  *
- * P9：RSS 的 id 已经不是 itemId（是 `feed_sources` 的 id）→ 不能塞进 `FetchQueue`
- * （它调 `FetchPipeline.runFor(itemId)` 会查 items 查不到 → ItemGone）。所以加一个
+ * P9：RSS 的 id 已经不是 itemId（是 `feed_sources` 的 id）→ 不能塞进网页抓取
+ * （它会调 `FetchPipeline.runFor(itemId)` 查 items 查不到 → ItemGone）。所以加一个
  * `enqueueFeed` 口；不传时退回老行为（P7 的 `FetchScheduler` 单参用例不用改）。
  *
- * `enqueue` 由装配层注入（`AppContainer` 传 `fetchQueue::enqueue` / `feedRefreshQueue::enqueue`），
+ * 2.0 · B4（第③步）：生产装配已改用 `IngestionRouter`（`tasks` 队列 + `TaskWorker`），
+ * 本类保留为纯逻辑的分流口径与旧用例的测试面。`enqueue`/`enqueueFeed` 仍是注入函数，
  * 所以本类不依赖 WorkManager，JVM 单测里可以直接数调用次数。
  */
 class FetchScheduler(

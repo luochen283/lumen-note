@@ -12,7 +12,7 @@ import dev.lumen.note.core.model.CaptureLogRepository
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.ItemGroupRepository
 import dev.lumen.note.core.model.ItemRepository
-import dev.lumen.note.core.web.FetchQueue
+import dev.lumen.note.core.task.IngestionRouter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,8 +47,8 @@ data class ItemDetailUiState(
 class ItemDetailViewModel(
     private val items: ItemRepository,
     private val itemId: String,
-    /** 重试抓取要重新入队，所以详情页也需要它。 */
-    private val fetchQueue: FetchQueue,
+    /** 重试抓取要重新入队（2.0 · B4 起走 tasks 队列），所以详情页也需要它。 */
+    private val ingestionRouter: IngestionRouter,
     /** 抓取记录直接读 `capture_attempts`（[[D-005]] §8.4 / §9）。 */
     private val logs: CaptureLogRepository,
     /** P10：详情页的「关联文档」一节（同组的其他成员）。 */
@@ -94,8 +94,11 @@ class ItemDetailViewModel(
      * `markPending` 之前就跑起来，`pendingForFetch` 查不到它，而 WorkManager 又认为
      * 已经排过了——那条链接就卡在「失败」上，直到下次冷启动的补排。
      *
-     * 入队失败**不回滚** `PENDING`：下次冷启动的 `reschedulePendingFetches` 会捡起来。
+     * 入队失败**不回滚** `PENDING`：下次冷启动的 `reschedulePending` 会捡起来。
      * 回滚反而会把它变回 `FAILED`，用户点了重试却什么都没发生。
+     *
+     * 2.0 · B4（第③步）：入队口换成 [IngestionRouter]（写一行 tasks + 唤醒 TaskWorker），
+     * 同一个 itemId+profile 的旧任务若是 DONE / DEAD 会被 `TaskQueue.enqueue` 复位回 PENDING。
      */
     fun retry() {
         viewModelScope.launch {
@@ -112,7 +115,7 @@ class ItemDetailViewModel(
             items.markPending(itemId, now()).fold(
                 onSuccess = {
                     message.value = "已重新排队，抓到后会自己更新"
-                    fetchQueue.enqueue(itemId, item.traceId)
+                    ingestionRouter.enqueueWeb(itemId, item.traceId)
                 },
                 onFailure = { message.value = it.message ?: "重试失败" },
             )
@@ -130,7 +133,7 @@ class ItemDetailViewModel(
                 ItemDetailViewModel(
                     items = app.container.itemRepository,
                     itemId = itemId,
-                    fetchQueue = app.container.fetchQueue,
+                    ingestionRouter = app.container.ingestionRouter,
                     logs = app.container.captureLogRepository,
                     groups = app.container.itemGroupRepository,
                 )

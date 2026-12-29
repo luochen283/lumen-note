@@ -50,20 +50,27 @@ object CrowSprite {
     const val WIDTH = 96
     const val HEIGHT = 48
 
+    /** F5：翅膀两帧（0 = 合 / 1 = 开）。 */
+    const val FRAMES = 2
+
     /** 明度/彩度三档（文档与测试引用这三条，不在别处硬编码）。 */
     const val BODY_HEX = 0xFF5A6480
     const val RIM_HEX = 0xFF8E98B3
     const val EYE_HEX = 0xFFF0E0A8
 
-    private var cached: ImageBitmap? = null
+    private var cached: Array<ImageBitmap>? = null
 
-    fun image(): ImageBitmap = cached ?: bake().also { cached = it }
+    /** 取预烘好的贴图。**同一帧取到的总是同一个对象**。 */
+    fun image(frame: Int = 0): ImageBitmap {
+        val all = cached ?: Array(FRAMES) { bake(it) }.also { cached = it }
+        return all[frame.coerceIn(0, FRAMES - 1)]
+    }
 
     internal fun resetForTest() {
         cached = null
     }
 
-    private fun bake(): ImageBitmap {
+    private fun bake(frame: Int): ImageBitmap {
         val bitmap = ImageBitmap(WIDTH, HEIGHT)
         val canvas = Canvas(bitmap)
         val body = Color(BODY_HEX)
@@ -213,6 +220,7 @@ object CrowSprite {
             drawLine(rimDim, Offset(74.6f, 29f), Offset(78f, 34.4f), strokeWidth = 1f, cap = StrokeCap.Round)
             drawLine(rimDim, Offset(71.6f, 32f), Offset(73.2f, 37.6f), strokeWidth = 0.9f, cap = StrokeCap.Round)
 
+            if (frame == 0) {
             // ---- 收拢的翅膀（盖住身体大半，翅尖压到尾根）----
             drawPath(
                 Path().apply {
@@ -264,6 +272,48 @@ object CrowSprite {
             drawLine(rimDim, Offset(20.5f, 37.3f), Offset(28.6f, 35.4f), strokeWidth = 1f, cap = StrokeCap.Round)
             drawLine(rimDim, Offset(23.4f, 38.2f), Offset(31f, 36.8f), strokeWidth = 0.95f, cap = StrokeCap.Round)
             drawLine(mid2, Offset(27f, 39.2f), Offset(33.6f, 38f), strokeWidth = 0.9f, cap = StrokeCap.Round)
+            } else {
+                // F5 开翅帧：翅膀向上抬起，初级飞羽张开
+                drawPath(
+                    Path().apply {
+                        moveTo(64f, 21f)
+                        cubicTo(60f, 14f, 49f, 4.5f, 30f, 0.4f)
+                        cubicTo(37f, 10f, 43f, 20f, 45f, 30f)
+                        cubicTo(51f, 29f, 58f, 25.5f, 64f, 21.5f)
+                        close()
+                    },
+                    mid,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(45f, 30f)
+                        cubicTo(51f, 29f, 58f, 25.5f, 64f, 21.5f)
+                        cubicTo(58f, 29.5f, 51f, 33f, 44f, 33.5f)
+                        close()
+                    },
+                    deep,
+                )
+                drawPath(
+                    Path().apply { moveTo(63.5f, 20.6f); cubicTo(59f, 13.6f, 48.5f, 4.6f, 31f, 1.2f) },
+                    rim,
+                    style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    Path().apply { moveTo(54f, 17.5f); cubicTo(49f, 11f, 42f, 6f, 36f, 3.6f) },
+                    rimDim,
+                    style = Stroke(width = 1.35f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    Path().apply { moveTo(51.5f, 21f); cubicTo(47f, 15f, 41f, 10f, 36.5f, 7.4f) },
+                    rimDim,
+                    style = Stroke(width = 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    Path().apply { moveTo(49.5f, 25.5f); cubicTo(45.5f, 19.5f, 40.5f, 14.5f, 37f, 11.5f) },
+                    mid2,
+                    style = Stroke(width = 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
 
             // ---- 头顶 / 喉前的轮廓光（细线，不是一整顶帽子）----
             drawPath(

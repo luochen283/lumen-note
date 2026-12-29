@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -32,8 +31,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,10 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,7 +57,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumen.note.core.design.BirdVisit
 import dev.lumen.note.core.design.BoxChip
-import dev.lumen.note.core.design.DELETE_ZONE_KEY
 import dev.lumen.note.core.design.ItemDragController
 import dev.lumen.note.core.design.ItemRow
 import dev.lumen.note.core.design.Motion
@@ -86,6 +80,9 @@ const val GLASS_DOOR_SCRIM_TAG = "glass-door-scrim"
 /** P16：主界面内容区（双向手势层）的 testTag。空态与列表都在这一层下面。 */
 const val TIMELINE_GESTURE_TAG = "timeline-gesture"
 
+/** 2.0 · F3：标题「拾光」二字的可点热区 testTag（点它进入多选）。 */
+const val TITLE_SELECT_TAG = "title-select"
+
 /**
  * 时光流（[[D-005]] §8.4 屏幕 1）。
  *
@@ -98,7 +95,6 @@ const val TIMELINE_GESTURE_TAG = "timeline-gesture"
  * - 左侧半屏的**玻璃门菜单**（[GlassDoorMenu]）是二级菜单：时光轴 / 盒子 / 设置；
  * - 原来的右侧藤蔓抽屉整块删掉——藤蔓时间轴变成独立的「时光轴」页（`feature/axis`）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimelineScreen(
     onOpenItem: (String) -> Unit,
@@ -111,6 +107,8 @@ fun TimelineScreen(
     viewModel: TimelineViewModel = viewModel(factory = TimelineViewModel.Factory),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // P17 · B3：下一只访客的时刻（DataStore 持久化）。null = 还没排期。
+    val birdVisitAt by viewModel.birdVisitAt.collectAsStateWithLifecycle()
     // P15：提示条单独 collect（原来读 state.message 会把整个 TimelineScreen 挂在 uiState 上：
     // 一条 Snackbar 的出现 + 消费各让整屏重组一次）。
     val message by viewModel.message.collectAsStateWithLifecycle()
@@ -123,7 +121,7 @@ fun TimelineScreen(
 
     /**
      * 关联多选（=「文档关联」）。两个入口：
-     * - 1.1.0 起：顶栏「多选」，点条目加选；
+     * - 2.0 · F3：点标题「拾光」两个字（[TITLE_SELECT_TAG]）进入，点条目加选；
      * - P16 恢复 P9：**主界面内容区右→左滑** → 进入选择态（用户 1.5.0 反馈
      *   「主界面从右往左滑 无法正常唤起文档关联」）。1.1.0 删它时以为与「左→右返回」冲突，
      *   其实二级页返回是左→右、主页面右→左本来空着（只有抽屉开时才用于关菜单）。
@@ -133,11 +131,14 @@ fun TimelineScreen(
      * （用户拍板：「用户第一个选定的文档…a 就长出来的比较多」）。
      * Set 不保证迭代顺序（尤其换成别的实现时），锚点会变成不可预测的一篇。
      *
-     * 点「关联」→ ViewModel.joinItems(selectedIds) 把这几条并进同一个组；
+     * 2.0 · F3 起状态提升到 [TimelineViewModel]（SavedStateHandle），旋转 / 进程重建不丢；
+     * 原来顶栏的「多选」文字按钮已移除。
+     *
+     * 点「关联」→ ViewModel.linkSelected() → joinItems(selectedIds) 把这几条并进同一个组；
      * 组仍是扁平集合，不是边，没有环（[[D-006]] K53）。
      */
-    var selecting by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    val selecting by viewModel.selecting.collectAsStateWithLifecycle()
+    val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     // P15：这里原来有一行无条件读 `state.filter` 的 `val newNoteCategoryId = …`。
     // 它把整个 TimelineScreen 体挂在 uiState 上：任何字段一变 → 整屏自上而下重组 →
     // TopAppBar/Scaffold/BoxChipRow/TimelineList 全部重建 → 每张 ItemRow 的 draw lambda
@@ -172,27 +173,6 @@ fun TimelineScreen(
     /** 根容器的窗口位置。幽灵卡片按「窗口坐标 − 根位置」定位，否则会整体偏一个状态栏。 */
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
 
-    /** 1.1.0：删除区响应边宽（dp→px）与松手后的兔子树桩动画。 */
-    val density = LocalDensity.current
-    val deleteEdgePx = with(density) { Motion.DELETE_EDGE_DP.dp.toPx() }
-    var rabitDrop by remember { mutableStateOf<RabitDrop?>(null) }
-
-    LaunchedEffect(drag, deleteEdgePx) {
-        drag.deleteEdgePx = deleteEdgePx
-    }
-
-    // 松在删除区（超出边框或贴边）→ 软删进回收站 + 记录落点播动画。
-    // 盒子落点优先在 hitTest 里已定，这里只在 key = DELETE_ZONE_KEY 时被调用。
-    LaunchedEffect(drag, viewModel) {
-        drag.setDeleteHandler { dragged ->
-            viewModel.softDeleteToRecycle(dragged.itemId)
-            rabitDrop = RabitDrop(
-                windowPoint = drag.position,
-                startedAt = System.currentTimeMillis(),
-            )
-        }
-    }
-
     // 门铃/鸟的时钟已下沉到顶栏里的独立叶子 [DoorbellBellWithClock]：
     // 空闲 1 秒 / 飞行 40ms 的 tick 只重组这个 child（及内部的 DoorbellBell）。
     // 注：旧实现也是在 navigationIcon lambda 里读的（按 Compose scope 本就只重组那个 slot）；
@@ -207,7 +187,7 @@ fun TimelineScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        // 1.1.0：关掉 Material 自带的抽屉手势。它跟「左→右返回 / 拖出屏幕删除」抢轨迹
+        // 1.1.0：关掉 Material 自带的抽屉手势。它跟「左→右返回」抢轨迹
         // （真机反馈「拖条目到右边缘菜单莫名展开」）。手势统一由本文件的 swipeHorizontal /
         // swipeLeftTo 与拖拽控制器管；库自带手势关掉后它的 Scrim 点击也一并失效，
         // 所以菜单打开时的点罩关闭由下面自己画的可点遮罩补上。
@@ -244,7 +224,6 @@ fun TimelineScreen(
                 .fillMaxSize()
                 .onGloballyPositioned { coords ->
                     rootOrigin = coords.positionInWindow()
-                    drag.setWindowBounds(coords.boundsInWindow())
                 },
         ) {
             Scaffold(
@@ -255,10 +234,20 @@ fun TimelineScreen(
                 containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
-                    TopAppBar(
-                        navigationIcon = {
+                    // 2.0 · F7：插画化顶栏（短搁板 + 标本罐 + 文具组）+ 通栏搜索框。
+                    // 原「缓冲区 / 写便签」两个文字按钮已移除，只留两个不重叠的插画热区。
+                    IllustratedTopBar(
+                        selecting = selecting,
+                        selectedCount = selectedIds.size,
+                        bufferCount = state.bufferEntries.size,
+                        onEnterSelection = { viewModel.enterSelection() },
+                        onOpenBuffer = { showBuffer = true },
+                        onNewNote = { onNewNote((state.filter as? TimelineFilter.Box)?.id) },
+                        doorbell = {
                             // 轴 + 铃（P7）：点它开左侧玻璃门菜单。
                             DoorbellBellWithClock(
+                                visitAt = birdVisitAt,
+                                onVisitFinished = viewModel::onBirdVisitFinished,
                                 onOpen = {
                                     // 1.1.0：先让铃摇起来，菜单延迟 300ms 再开（用户：「增加一个较短的时间间隔，
                                     // 让人看清，比如 0.3–0.5 秒，不是把人控制在那里硬看动画播完」）。
@@ -269,46 +258,13 @@ fun TimelineScreen(
                                 },
                             )
                         },
-                        title = {
-                            Text(
-                                text = "拾光",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
+                        search = {
+                            // 搜索框：P7 起就在原横杆门铃那条宽的位置（顶栏下一行，撑满宽）。
+                            SearchBarRow(
+                                query = state.query,
+                                onQueryChange = viewModel::setQuery,
                             )
                         },
-                        actions = {
-                            // 1.1.0：选择态入口（顶栏「多选」）。P16 起主界面内容区右→左滑也能进入
-                            // （见 swipeHorizontal），这里仍保留，作为看得见、读屏可达的入口。
-                            TextButton(onClick = {
-                                selecting = !selecting
-                                selectedIds = emptyList()
-                            }) {
-                                Text(
-                                    text = if (selecting) "完成" else "多选",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                            // 1.1.0：剪贴板缓冲区入口 + 待处理计数。
-                            TextButton(onClick = { showBuffer = true }) {
-                                Text(
-                                    text = if (state.bufferEntries.isEmpty()) {
-                                        "缓冲区"
-                                    } else {
-                                        "缓冲区 ${state.bufferEntries.size}"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                            // 只剩「写便签」以外的盒子/设置在玻璃门菜单里。
-                            TextButton(onClick = { onNewNote((state.filter as? TimelineFilter.Box)?.id) }) {
-                                Text("写便签", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                        ),
                     )
                 },
                 floatingActionButton = {
@@ -326,11 +282,7 @@ fun TimelineScreen(
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    // 搜索框：P7 起就在原横杆门铃那条宽的位置（顶栏下一行，撑满宽）。
-                    SearchBarRow(
-                        query = state.query,
-                        onQueryChange = viewModel::setQuery,
-                    )
+                    // 搜索框已并进顶栏（2.0 · F7 的 IllustratedTopBar 内部，通栏一行）。
 
                     BoxChipRow(
                         state = state,
@@ -342,16 +294,9 @@ fun TimelineScreen(
                     if (selecting) {
                         SelectionBar(
                             count = selectedIds.size,
-                            onCancel = {
-                                selecting = false
-                                selectedIds = emptyList()
-                            },
-                            onLink = {
-                                // List 保留点选顺序：第一条 = 组锚点（见 selectedIds 注释）。
-                                viewModel.joinItems(selectedIds)
-                                selecting = false
-                                selectedIds = emptyList()
-                            },
+                            onCancel = viewModel::exitSelection,
+                            onLink = viewModel::linkSelected,
+                            onDelete = viewModel::deleteSelected,
                         )
                     }
 
@@ -369,8 +314,7 @@ fun TimelineScreen(
                                 },
                                 onSwipeLeft = {
                                     if (!selecting && drawerState.isClosed) {
-                                        selecting = true
-                                        selectedIds = emptyList()
+                                        viewModel.enterSelection()
                                     }
                                 },
                             ),
@@ -390,13 +334,7 @@ fun TimelineScreen(
                                 drag = drag,
                                 selecting = selecting,
                                 selectedIds = selectedIds,
-                                onToggleSelect = { id ->
-                                    selectedIds = if (id in selectedIds) {
-                                        selectedIds.filter { it != id }
-                                    } else {
-                                        selectedIds + id
-                                    }
-                                },
+                                onToggleSelect = viewModel::toggleSelection,
                             )
                         }
                     }
@@ -406,27 +344,6 @@ fun TimelineScreen(
             // 幽灵卡片画在所有内容之上，且自己不接收任何指针事件（Surface 无 onClick），
             // 否则手指压着它时命中测试会先落到卡片上，落点就永远高亮不了。
             DragGhost(drag = drag, rootOrigin = rootOrigin)
-
-            // 1.1.0：进入删除区时的提示（盒子落点优先，命中盒子不会显示这条）。
-            // 拖拽状态在这个小 Composable 里读：hoveredKey 每跨过一个落点就变，
-            // 放在父屏作用域会把整个 TimelineScreen 跟着重组。
-            DeleteZoneHint(
-                drag = drag,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-
-            // 兔子跳进树桩（松手时记录起点与时间；播完自己清空）。
-            val rabit = rabitDrop
-            if (rabit != null) {
-                DeleteRabitOverlay(
-                    windowPoint = rabit.windowPoint,
-                    rootOrigin = rootOrigin,
-                    startedAt = rabit.startedAt,
-                    onFinished = {
-                        if (rabitDrop?.startedAt == rabit.startedAt) rabitDrop = null
-                    },
-                )
-            }
         }
     }
 
@@ -530,16 +447,25 @@ fun TimelineScreen(
  * [DoorbellBell] 的签名与 onOpen 语义（浅色/深色都延迟 300ms 开抽屉）不变。
  */
 @Composable
-private fun DoorbellBellWithClock(onOpen: () -> Unit) {
+private fun DoorbellBellWithClock(
+    onOpen: () -> Unit,
+    visitAt: Long? = null,
+    onVisitFinished: (Long) -> Unit = {},
+) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(visitAt) {
         while (true) {
             val now = System.currentTimeMillis()
             nowMillis = now
-            delay(BirdVisit.nextClockDelayMs(now))
+            if (visitAt != null && now >= visitAt + BirdVisit.STAY_MS + BirdVisit.FLIGHT_MS) {
+                // P17 · B3：这一只走完了 → 让 ViewModel 排下一只（uniform 90–240s）并落盘。
+                onVisitFinished(visitAt)
+                break
+            }
+            delay(BirdVisit.nextClockDelayMs(now, visitAt))
         }
     }
-    DoorbellBell(nowMillis = nowMillis, onOpen = onOpen)
+    DoorbellBell(nowMillis = nowMillis, visitAt = visitAt, onOpen = onOpen)
 }
 
 /**
@@ -695,10 +621,11 @@ private fun TimelineList(
     // List 本身保持不变——顺序 = 点选顺序 = 组锚点语义（见 selectedIds 注释）。
     val selectedSet = remember(selectedIds) { selectedIds.toHashSet() }
 
+    // P17 修复：不再用 spacedBy(8.dp)——间距归卡片自己（bottomGutter），
+    // 覆盖层才能画进卡片之间的留白，把同组相邻两张卡的藤尖真正接上。
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         state.groups.forEach { group ->
             item(key = "header-${group.label}-${group.items.first().id}") {
@@ -706,7 +633,7 @@ private fun TimelineList(
                     text = group.label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
                 )
             }
             items(group.items, key = { it.id }) { item ->
@@ -736,15 +663,16 @@ private fun TimelineList(
                     groupVine = state.groupVines[item.id],
                     connectedToNext = item.id in connectedNext,
                     connectedFromPrev = item.id in connectedPrev,
+                    bottomGutter = 8.dp,
                 )
             }
         }
     }
 }
 
-/** P9：多选状态条（已选 N 条 · 关联 · 取消）。 */
+/** P9：多选状态条（已选 N 条 · 关联 · 删除 · 取消）。 */
 @Composable
-private fun SelectionBar(count: Int, onCancel: () -> Unit, onLink: () -> Unit) {
+private fun SelectionBar(count: Int, onCancel: () -> Unit, onLink: () -> Unit, onDelete: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.small,
@@ -768,6 +696,13 @@ private fun SelectionBar(count: Int, onCancel: () -> Unit, onLink: () -> Unit) {
                     text = "关联",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (count >= 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                )
+            }
+            TextButton(onClick = onDelete, enabled = count >= 1) {
+                Text(
+                    text = "删除",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (count >= 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
                 )
             }
         }
@@ -804,31 +739,6 @@ private fun DragGhost(drag: ItemDragController, rootOrigin: Offset) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
-    }
-}
-
-/**
- * 进入删除区时的提示（P13）。
- *
- * [ItemDragController.dragging] / [ItemDragController.hoveredKey] 只在这个小叶子读，
- * 不再让拖拽 hover 的变化重组整个 TimelineScreen。位置仍由调用方传入的
- * `Modifier.align(Alignment.TopCenter)` 决定，视觉与语义不变。
- */
-@Composable
-private fun DeleteZoneHint(drag: ItemDragController, modifier: Modifier = Modifier) {
-    if (drag.dragging != null && drag.hoveredKey == DELETE_ZONE_KEY) {
-        Surface(
-            modifier = modifier.padding(top = 12.dp),
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        ) {
-            Text(
-                text = "松手移进回收站",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
     }
 }
 
@@ -884,9 +794,3 @@ private fun EmptyState(filtered: Boolean, query: String, onNewNote: () -> Unit) 
 
 /** 「未分类」芯片的 key。用不可能与 UUID 撞上的字符串，避免误判。 */
 private const val CHIP_UNC = "\u0000uncategorized"
-
-/** 1.1.0：一次拖出删除的动画参数（松手窗口坐标 + 开始时刻）。 */
-private data class RabitDrop(
-    val windowPoint: Offset,
-    val startedAt: Long,
-)

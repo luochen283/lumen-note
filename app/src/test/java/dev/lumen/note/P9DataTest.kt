@@ -328,6 +328,7 @@ class P9DataTest {
                 ShiguangDatabase.MIGRATION_1_2,
                 ShiguangDatabase.MIGRATION_2_3,
                 ShiguangDatabase.MIGRATION_3_4,
+                ShiguangDatabase.MIGRATION_4_5,
             )
             .allowMainThreadQueries()
             .build()
@@ -379,6 +380,7 @@ class P9DataTest {
                 ShiguangDatabase.MIGRATION_1_2,
                 ShiguangDatabase.MIGRATION_2_3,
                 ShiguangDatabase.MIGRATION_3_4,
+                ShiguangDatabase.MIGRATION_4_5,
             )
             .allowMainThreadQueries()
             .build()

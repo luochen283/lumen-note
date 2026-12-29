@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
  *
  * 为什么重写而不是用 `ModalNavigationDrawer` 自带手势：
  * 用户真机反馈「长按拖条目到右边缘时二级菜单会展开」——那是 drawer 默认的横向手势，
- * 它跟「拖出屏幕删除」和「返回」抢同一条轨迹。现在 drawer 的 `gesturesEnabled = false`，
+ * 它跟「返回」抢同一条轨迹。现在 drawer 的 `gesturesEnabled = false`，
  * 手势统一由本文件承担：
  * - 非主页面：左→右滑过阈值 = `onBack()`；
  * - 主页面：左→右滑 = 打开现有**左侧**玻璃门菜单（用户原话纠正：「不是挪到右边」）；

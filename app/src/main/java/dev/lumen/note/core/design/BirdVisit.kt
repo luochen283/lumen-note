@@ -28,6 +28,8 @@ data class BirdPose(
     val progress: Float = 0f,
     /** 0 = 完全看不见，1 = 完整。飞行里按曲线淡入淡出。 */
     val alpha: Float = 0f,
+    /** F5：翅膀帧（0 合 / 1 开）。停栖与不在场时固定 0——不在静止时扇。 */
+    val wingFrame: Int = 0,
 ) {
     val perching: Boolean get() = mood == BirdMood.PERCHED
     val visibel: Boolean get() = mood != BirdMood.ABSENT
@@ -54,6 +56,14 @@ object BirdVisit {
     /** 飞入/飞离各取 [Motion.BIRD_FLIGHT_MS]。 */
     const val FLIGHT_MS = Motion.BIRD_FLIGHT_MS
 
+    /** F5：飞行时扇翅频率（Hz，只影响翅膀帧的切换，不改飞行轨迹）。 */
+    const val FLAP_HZ: Float = 8f
+
+    /** 飞行段第 [elapsedInFlightMs] 毫秒该用哪一帧翅膀（0 合 / 1 开，8Hz 交替）。 */
+    fun wingFrameAt(elapsedInFlightMs: Long): Int =
+        if (elapsedInFlightMs <= 0L) 0
+        else ((elapsedInFlightMs * FLAP_HZ * 2f / 1000f).toInt()) and 1
+
     fun perchAt(nowMillis: Long): Boolean = poseAt(nowMillis).mood == BirdMood.PERCHED
 
     fun poseAt(nowMillis: Long): BirdPose {
@@ -63,13 +73,15 @@ object BirdVisit {
         return when {
             phase < inStart || phase >= outEnd -> BirdPose(BirdMood.ABSENT, 0f, 0f)
             phase < OFFSET_MS -> {
-                val p = (phase - inStart).toFloat() / FLIGHT_MS.toFloat()
-                BirdPose(BirdMood.FLING_IN, p, Ease.cubicOut(p))
+                val elapsed = phase - inStart
+                val p = elapsed.toFloat() / FLIGHT_MS.toFloat()
+                BirdPose(BirdMood.FLING_IN, p, Ease.cubicOut(p), wingFrameAt(elapsed))
             }
             phase < OFFSET_MS + STAY_MS -> BirdPose(BirdMood.PERCHED, 1f, 1f)
             else -> {
-                val p = (phase - OFFSET_MS - STAY_MS).toFloat() / FLIGHT_MS.toFloat()
-                BirdPose(BirdMood.FLING_OUT, p, 1f - Ease.quadIn(p))
+                val elapsed = phase - OFFSET_MS - STAY_MS
+                val p = elapsed.toFloat() / FLIGHT_MS.toFloat()
+                BirdPose(BirdMood.FLING_OUT, p, 1f - Ease.quadIn(p), wingFrameAt(elapsed))
             }
         }
     }
@@ -98,6 +110,86 @@ object BirdVisit {
         return when {
             wait < 1L -> 1L
             wait > 1_000L -> 1_000L
+            else -> wait
+        }
+    }
+
+    // ------------------------------------------------------------------ P17 · B3：会话级随机访客
+    //
+    // 上面那套 wall-clock 取模（PERIOD_MS / OFFSET_MS / STAY_MS / FLIGHT_MS / 无参 poseAt）
+    // 是 P6/P11/P13 老用例依赖的旧口径，**原样保留**。
+    // P17 起访客时刻改由 PrefsStore 的 birdLastVisitAt / birdNextVisitAt 驱动：
+    // 到了 nextVisitAt，就把它当 visitAt 传进下面这套带 visitAt 的纯函数。
+
+    /** P17：冷启动后首屏第一次访客的等待区间（毫秒）——20–40 秒内保底出现一次。 */
+    const val FIRST_MIN_MS = 20_000L
+    const val FIRST_MAX_MS = 40_000L
+
+    /** P17：一次访客的停栖起点到下一次停栖起点的间隔区间（毫秒）——90–240 秒。 */
+    const val GAP_MIN_MS = 90_000L
+    const val GAP_MAX_MS = 240_000L
+
+    /** P17：没有 visitAt 时 `nextClockDelayMs` 的轮询上限（毫秒）。 */
+    const val IDLE_POLL_MS = 1_000L
+
+    /**
+     * P17：首屏第一次访客延迟。`r` 是 `random()` 的返回值，约定在 [0,1]；
+     * 越界按端点夹住（不让脏值把「20–40 秒」的约定破坏掉）。
+     */
+    fun firstVisitDelayMs(r: Double): Long =
+        FIRST_MIN_MS + ((FIRST_MAX_MS - FIRST_MIN_MS) * r.coerceIn(0.0, 1.0)).toLong()
+
+    /** P17：两次访客之间的间隔（从这一次的 visitAt 起算到下一次的 visitAt）。 */
+    fun nextGapMs(r: Double): Long =
+        GAP_MIN_MS + ((GAP_MAX_MS - GAP_MIN_MS) * r.coerceIn(0.0, 1.0)).toLong()
+
+    /**
+     * P17：以 [visitAt]（**停栖开始**的绝对时刻）为锚的四态。
+     *
+     * `[visitAt - FLIGHT_MS, visitAt)` 是 FLING_IN，`[visitAt, visitAt + STAY_MS)` 是
+     * PERCHED，再 `FLIGHT_MS` 是 FLING_OUT，其余 ABSENT——与旧 `poseAt(nowMillis)` 的
+     * 曲线、alpha、`wingFrameAt` 完全同一套，只是把「阶段相位」从取模换成绝对时刻。
+     */
+    fun poseAt(nowMillis: Long, visitAt: Long): BirdPose {
+        val d = nowMillis - visitAt
+        return when {
+            d < -FLIGHT_MS || d >= STAY_MS + FLIGHT_MS -> BirdPose(BirdMood.ABSENT, 0f, 0f)
+            d < 0L -> {
+                val elapsed = d + FLIGHT_MS
+                val p = elapsed.toFloat() / FLIGHT_MS.toFloat()
+                BirdPose(BirdMood.FLING_IN, p, Ease.cubicOut(p), wingFrameAt(elapsed))
+            }
+            d < STAY_MS -> BirdPose(BirdMood.PERCHED, 1f, 1f)
+            else -> {
+                val elapsed = d - STAY_MS
+                val p = elapsed.toFloat() / FLIGHT_MS.toFloat()
+                BirdPose(BirdMood.FLING_OUT, p, 1f - Ease.quadIn(p), wingFrameAt(elapsed))
+            }
+        }
+    }
+
+    /**
+     * P17：带 [visitAt] 的下一帧唤醒（毫秒）。
+     *
+     * - 飞行段（飞入 / 飞离）：40ms 一帧；
+     * - 其余阶段：卡到下一个阶段边界（与旧 `nextClockDelayMs` 同口径，最多等 [IDLE_POLL_MS]）；
+     * - [visitAt] 为 null（还没排到下一只）：最多 [IDLE_POLL_MS]。
+     */
+    fun nextClockDelayMs(nowMillis: Long, visitAt: Long?): Long {
+        if (visitAt == null) return IDLE_POLL_MS
+        val inStart = visitAt - FLIGHT_MS
+        val outStart = visitAt + STAY_MS
+        val outEnd = outStart + FLIGHT_MS
+        val wait = when {
+            nowMillis < inStart -> inStart - nowMillis
+            nowMillis < visitAt -> 40L
+            nowMillis < outStart -> outStart - nowMillis
+            nowMillis < outEnd -> 40L
+            else -> IDLE_POLL_MS
+        }
+        return when {
+            wait < 1L -> 1L
+            wait > IDLE_POLL_MS -> IDLE_POLL_MS
             else -> wait
         }
     }

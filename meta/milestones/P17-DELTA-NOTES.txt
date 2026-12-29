@@ -1,0 +1,179 @@
+拾光（Shiguang）· P17 里程碑增量说明
+====================================
+
+里程碑：P17（2.0.0：后端 B1–B4 + 前端 F1–F7）
+日期：2026-12-27
+基线：P16 全量包（dist/shiguang-P16.zip，1.6.0）之后的当前全量源码 + 本 DELTA-NOTES。
+版本 2.0.0 / versionCode 9 / Room schema v5（MIGRATION_4_5：import_jobs / import_batches / tasks）。
+
+证据边界：开发机侧仍没有真机/模拟器；2.0.0 的界面、手势、观感与 v4→v5 迁移均未真机验证。
+        所有 UI 结论只有 Robolectric 语义 + JVM 纯函数 + 构建验证；没有 profiler / 真机帧率。
+        不要说「已真机验证」。
+
+零、这一轮做了什么
+------------------
+前端 F1–F7 + 后端 B1–B4 一次进到 2.0.0；Room schema 从 v4 升到 v5；版本号 1.6.0/8 → 2.0.0/9。
+
+一、前端 F1–F7
+---------------
+F1 门板底部纵深（core/design/DoorArt.kt）：
+  - DOOR_BOTTOM_STEP_COUNT = 6；DOOR_BOTTOM_STEP_WEIGHTS = [1.0, 0.9, 0.8, 0.7, 0.6]；
+    drawDoorBottomSteps 画在裙板填充之后；每级上缘受光、下缘落影，右侧补 0.6dp 反光；
+    原有贯通竖线被截短。
+F2 爬山虎（core/design/VineArt.kt）：
+  - ivyPeekDepth(unit, cornerRadiusDp=16f) = min(22, cornerRadiusDp-2) * unit = 14dp；
+    不再 22dp 压进卡片内容区；
+  - ivyBerryCount(seed) 三态：r<0.15→2、<0.50→1、否则 0；drawIvyBerry；
+  - drawGroupIvyCoverage(berrySeed)；ItemRow 传 berrySeed = item.id.hashCode()。
+F3 多选入口并入顶栏「拾光」二字（TimelineScreen.kt）：
+  - 点标题进入/退出选择态（TITLE_SELECT_TAG）；移除顶栏「多选」文字按钮；
+  - 内容区 swipeHorizontal 右→左仍可进选择态、左→右仍开玻璃门。
+F4 兔子卡住姿态（core/design/Motion.kt / DeleteRabitOverlay.kt）：
+  - RABIT_STUCK_TILT_DEG=96、RABIT_STUCK_SPREAD_DEG=42、RABIT_STUCK_BOUNCE_CYCLES=2；
+  - RabitPose.legSpreadDeg；ENTER 脱身改 outBack(cubicInOut)。
+F5 鸟扇翅（BirdSprite/CrowSprite/BirdVisit/DoorbellBar）：
+  - birdFlightEase；BirdPose.wingFrame；BirdVisit.wingFrameAt（8Hz）；
+  - 两帧缓存 image(frame)（开翅 path）。
+F6 回收站与角标/藤蔓对齐（Daos.kt / ItemGroupRepositoryImpl.kt）：
+  - observeGroupMap 的锚点/人数/组员全部加 deletedAt IS NULL；observeCounts 同口径；
+  - 角标与藤蔓同源于 observeGroupMap。
+F7 插画化顶栏（新 core/design/SpecimenJarArt.kt + feature/timeline/IllustratedTopBar.kt）：
+  - 顶栏拍板 76dp（TOPBAR_HEIGHT_DP=76f）；标本罐 34dp，四态填充 0 / 0.20 / 0.50 / 0.78；
+  - 两个热区：标本罐 = 缓冲区（TOPBAR_BUFFER_TAG）、文具组 = 写便签（TOPBAR_NEW_NOTE_TAG），
+    两者不重叠；顶栏不再有「缓冲区 / 写便签」文字；
+  - 搜索框并进顶栏（独立一行）；SpecimenPalettes Light/Dark 只换调色板不换几何。
+
+二、后端 B1–B4
+---------------
+B1 备份 v2 + 四阶段导入：
+  - ExportJson v2（schema 2 + counts + sha256 + ISO exportedAt；补 errorMessage / snapshotFile /
+    snapshotSha256 / classifierRules.createdAt）→ ExportService；
+  - 新 core/data/BackupImport.kt：A 校验 → B 预演 → C 200 条一事务 → D 收尾；
+  - Room v5 新表 import_jobs / import_batches；Settings「备份」盒子 + 预演/续作对话框；
+  - 默认 SKIP、备份 3 张表（items / categories / classifier_rules）、5000 截断明确提示。
+B2 限额可配：
+  - SnapshotLimits（parseLimitInput / validateLimits）：单张 1–64 MB、总量 16–4096 MB、quota≥max×4，
+    MB = 1024×1024；PrefsStore 去夹紧；PageFetcher / JinaFetcher 接 limits；
+    FeedRefreshPipeline 补 prune；Settings 两个数字输入 SnapshotLimitField。
+B3 鸟排期：
+  - BirdVisit 新纯函数（首屏 20–40s、之后 gap uniform(90,240)s、poseAt(now, visitAt)）+ BirdVisitSchedule；
+  - PrefsStore 加 birdLastVisitAt / birdNextVisitAt；TimelineViewModel birdVisitAt / onBirdVisitFinished；
+  - TimelineScreen DoorbellBellWithClock(visitAt)。
+B4 统一 Task 管线（core/task/）：
+  - TaskKind{FETCH,SNAPSHOT,CLASSIFY,INDEX}、TaskStatus{PENDING,RUNNING,DONE,FAILED,DEAD}；
+    tasks outbox 表 + TaskDao；dedupeKey = kind.name + ":" + sha256(payload)；
+  - Processor / ContentRouter / TaskQueue（重试 30s×2^(n−1)，MAX_ATTEMPTS=3 后 DEAD；
+    PermanentTaskFailure 首次即 DEAD）/ FetchProcessor / FeedRefreshProcessor / IngestionRouter；
+  - TaskDispatch / WorkManagerTaskDispatch（唯一名 task-<kind>、CONNECTED）；
+    TaskWorker（MAX_PER_RUN=10、uniqueNameOf(kind)="task-<kind>"）；
+  - AppContainer 接 taskQueue / taskRouter / taskDispatch / ingestionRouter；
+    CaptureService.scheduler = ingestionRouter；详情页重试 / 启动补排只走 IngestionRouter；
+  - 删 core/web/FetchQueue.kt、FetchSnapshotWorker.kt、FeedRefreshWorker.kt。
+
+三、测试、构建与证据
+--------------------
+- 新增：P17BackupTest 14 条、P17LimitsTest 13 条、P17BirdVisitTest 7 条、P17TaskTest 11 条、
+        P17TopBarUiTest 5 条、P17LayerTest 3 条（F1 6 级台阶与权重递减、F2 深度 14dp 与果子 0–2）。
+- 改：P11DataTest / P11LayerTest / P13LayerTest / P16UiTest / P5LayerTest / P9DataTest
+      （F4/F5 断言、F3 入口、schema v5 迁移等）。
+- 全量：**331 用例 / 33 套件 / 0 失败 / 0 错误 / 0 跳过**；
+  XML 内部 timestamp 2026-12-27T14:26:23.157Z–14:26:52.229Z（本地 22:26）。
+- lint：0 errors / 5 warnings（AndroidGradlePluginVersion ×1、NewerVersionAvailable ×3、UseKtx ×1）。
+- 版本 2.0.0 / versionCode 9；Room schema v5；APP_VERSION="2.0.0"；build.ps1 $Version='2.0.0'。
+- APK：dist/shiguang-2.0.0-debug.apk 55,887,437 B /
+       85b26593b282da7f8f07489c38b1bd11b5ba17a502079001298e18c00b24dfa0（2026-12-27 22:27:23）
+      dist/shiguang-2.0.0-release.apk 15,898,492 B /
+       01007f28489402b00c040c602f41e30a437312031ca7d76933c8edb83daea1c6（2026-12-27 22:31:09，已签名）
+- apksigner verify EXIT=0，证书 SHA-256 c53a6fd0c18250dc11a542869392bc0bb37222c1eedbd8cc1bd0b4758d9fd326
+  / SHA-1 f3023cd2531aa9ca4a81adf3d4c6843fadcff0ae 不变；aapt2 badging versionCode 9 / versionName 2.0.0。
+- dist/SHA256SUMS.txt 16 行（2.0.0 两包 + 1.6.0 两包 + 旧 1.5.0 及更早十二包）。
+- 仍未真机验证；无变异检验；无真机帧率/手感证据。
+
+四、文件清单
+------------
+新增：app/schemas/dev.lumen.note.core.data.ShiguangDatabase/5.json
+      app/src/main/java/dev/lumen/note/core/data/BackupImport.kt
+      app/src/main/java/dev/lumen/note/core/data/ImportEntities.kt
+      app/src/main/java/dev/lumen/note/core/data/TaskEntities.kt
+      app/src/main/java/dev/lumen/note/core/design/BirdVisitSchedule.kt
+      app/src/main/java/dev/lumen/note/core/design/SpecimenJarArt.kt
+      app/src/main/java/dev/lumen/note/core/model/TaskModels.kt
+      app/src/main/java/dev/lumen/note/core/task/（Processor / ContentRouter / TaskQueue /
+        FetchProcessor / FeedRefreshProcessor / IngestionRouter / TaskDispatch / TaskWorker）
+      app/src/main/java/dev/lumen/note/feature/timeline/IllustratedTopBar.kt
+      app/src/test/java/dev/lumen/note/P17BackupTest.kt / P17BirdVisitTest.kt / P17LayerTest.kt /
+        P17LimitsTest.kt / P17TaskTest.kt / P17TopBarUiTest.kt
+      meta/milestones/P17-DELTA-NOTES.txt
+删除：app/src/main/java/dev/lumen/note/core/web/FeedRefreshWorker.kt
+      app/src/main/java/dev/lumen/note/core/web/FetchQueue.kt
+      app/src/main/java/dev/lumen/note/core/web/FetchSnapshotWorker.kt
+改：  app/build.gradle.kts（2.0.0 / 9）、ShiguangApp.kt（APP_VERSION）、scripts/build.ps1（$Version）
+      AppContainer.kt、core/capture/CaptureService.kt、WebModule.kt、core/data/{Daos,ExportJson,ExportService,
+        ItemGroupRepositoryImpl,PrefsStore,ShiguangDatabase,SnapshotLimits}.kt、core/design/{BirdSprite,BirdVisit,
+        CrowSprite,DoorArt,ItemRow,Motion,VineArt}.kt、core/rss/FeedRefreshPipeline.kt、
+        core/schedule/CaptureScheduler.kt、core/web/{JinaFetcher,PageFetcher}.kt、
+        feature/detail/ItemDetailViewModel.kt、feature/settings/{SettingsScreen,SettingsViewModel}.kt、
+        feature/timeline/{DeleteRabitOverlay,DoorbellBar,TimelineScreen,TimelineViewModel}.kt
+      app/src/test/java/dev/lumen/note/{P11DataTest,P11LayerTest,P13LayerTest,P16UiTest,P5LayerTest,P9DataTest}.kt
+      docs/00、docs/02、docs/04（新增 §22）、docs/05、docs/DEBUGGING、docs/DEVICE_TEST、docs/SAFETY、
+      docs/DOCS-INDEX、README、meta/catalog.json
+
+五、未做 / 待验证
+-----------------
+- 真机 96 项（1–20、24–30、32–100）全部待执行；2.0 新增 92–100 含 v4→v5 迁移。
+- B1 分片导出未做（拍板保留 5000 上限 + 明确截断提示）；OVERWRITE 只留 enum。
+- 字体子集化/粗体、Jina API key/超时 UX、旧 .html 快照策略：沿旧待决。
+
+六、12-28 追改（用户 12-27/28 反馈）
+----------------------------------
+前端「1：兔子依旧有问题；2：门还没做好；3：跨元素的梗也没产生；4：这个做成点一下再打开
+设置配额的，而不是直接暴露出来，暴露只显示配额设置即可」；后端「1：回收站该单独隔离出来
+啊，导入也要检测垃圾桶吗？我感觉是和爬山虎是一个问题」。
+
+- F1 门板底部 v18：删所有贯通竖线（左门梃内缘 / 右门梃 1.1u / 四条门梃木纹 / outerL+2u 亮线）；
+  撤掉凹板填色 + 描边 + 四条斜角线脚 → 一圈 AO 渐变 + 上面 42% 平场（0.85u 木纹只在平场）
+  + 下面 58% 的 6 级台阶（1.2u 亮鼻线 + 3dp 紧贴阴影 + 轻渐变压暗）；画稿 P17-plan/door-bottom.html。
+- F4 兔子 v4：drawRabit 末尾新 drawRabitHindLegs / 纯函数 rabitHindLegs（屏幕空间，髋→±spread
+  两条腿 = 奶白粗线 + 描边 + 脚掌，fullLeg 13dp）；P17LayerTest 加 1 条（4→5）。画稿 rabit4.html。
+- 前端 4 设置配额：SettingsScreen 快照限额行点一下 → QuotaSettingDialog（AlertDialog，确认「完成」）。
+- 后端 1 回收站隔离：ItemDao.aliveIds；ItemGroupDao 各查询 JOIN alive items；ItemGroupRepositoryImpl.join
+  只算 alive；BackupImport.ImportPreview 加 trashIncoming / trashConflicts。
+- 重测：33 套件 / 335 用例 / 0 失败 / 0 错误 / 0 跳过；lint 0 errors / 5 warnings。
+- 重新出包：dist/shiguang-2.0.0-debug.apk 57,068,825 B / 585a213e…（20:44）；
+  dist/shiguang-2.0.0-release.apk 15,898,492 B / 0b6d4748…（20:48:37，已签名）。
+
+七、12-28 深夜二改（F4 兔子 v5 + 34dp 罐层次）
+--------------------------------------------
+用户原话：`4:兔子问题，理论上蹬腿的时候应该是头部在树洞里，脚部在外面形成一个弓形，然后再「脱身」到树洞。实际表现则是兔子就直直的栽在里面。调整后需要重新适配速度曲线`；「罐子：泥水吗？还知道给我飘几片叶子啊 你告诉我层次感去哪里了」。
+
+- F4 兔子 v5：RABIT_STUCK_TILT_DEG 96→128（RABIT_STUCK_DIVE_MS 200 不变，总 1640 不变）；
+  drawDeleteRabit 的 stuckX = sx + direction*8.7f*unit、stuckY = topY + 5.2f*unit（原 20 / 7.8）；
+  Motion.rabitEnterPose 重写：k=cubicInOut(p)、scale 1→0.2、x=toX+facing*4k、y=toY+2k、
+  tilt=facing*128（不再回 0）、spread=42(1−k)、alpha=1−cubicIn((p−.8)/.2)、visible=p<1；
+  去掉 outBack 向后弹回。画稿 P17-plan/rabit5-storyboard.html（26 帧）+ rabit5-frames.json。
+- 34dp 顶栏标本罐：SpecimenJarArt.drawSpecimenJar 删 simple=w<48f 及全部分支 → 34dp 也走
+  drawLeafMosaic（6/6/15，k=1.12）+ 层界叶尖；jar.html simple=false。
+- 测试：全量 335 用例 / 33 套件 / 0 失败 / 0 错误 / 0 跳过（XML 内部 timestamp
+  2026-12-28T15:00:27.861Z–15:01:02.323Z，本地 23:00–23:01）；lint 0 errors / 5 warnings。
+- 重新出包：dist/shiguang-2.0.0-debug.apk 57,068,825 B / 5f119616…（23:01:15）；
+  dist/shiguang-2.0.0-release.apk 15,898,492 B / 3483aa3f…（23:04:54，已签名）；
+  SHA256SUMS 16 行。§22.4 的 20:44/20:48 包已被本节取代。
+
+八、12-29 三改（用户拍板：删掉兔子动画，改标准单选 / 多选删除）
+------------------------------------------------------------
+用户 12-29 晚原话：「你算了吧我求你了，你妈了个 / 你把动画给我删了，然后做成标准的元素页面
+单选/多选删除」。
+
+- 删：feature/timeline/DeleteRabitOverlay.kt 整文件；Motion.kt 的 RabitMood / RABIT_* /
+  RabitPose / rabit* 函数 / DELETE_EDGE_DP；DragAndDrop.kt 的 DELETE_ZONE_KEY /
+  isInDeleteZone / windowBounds / deleteEdgePx / setDeleteHandler / onDelete；
+  TimelineScreen 的 rabitDrop / DeleteRabitOverlay / DeleteZoneHint / RabitDrop。
+  拖拽只剩「长按 → 拖到盒子 → 松空白取消」。
+- 新：选择态（点「拾光」二字 / 主界面右→左滑）选 1 条或多条 → SelectionBar「删除」按钮
+  → TimelineViewModel.deleteSelected() 逐条 itemRepository.softDelete → 回收站 → 退出选择态。
+- 测试：全量 332 用例 / 33 套件 / 0 失败 / 0 错误 / 0 跳过（XML timestamp
+  2026-12-29T14:05:00.494Z–14:05:31.097Z，本地 22:05）；P11LayerTest 21→19、P13LayerTest 4→2、
+  P17LayerTest 5→4、P16UiTest 6→8。lint 0 errors / 5 warnings。
+- 重新出包：dist/shiguang-2.0.0-debug.apk 56,541,021 B / 1f23a872…（22:09:02）；
+  dist/shiguang-2.0.0-release.apk 15,882,108 B / 6edff56f…（22:12:20，已签名，证书 c53a6fd0… 不变）；
+  dist/SHA256SUMS.txt 16 行。

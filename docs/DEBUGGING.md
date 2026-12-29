@@ -33,7 +33,7 @@
 
 | 阶段 | 什么时候出现 | 正常形态 |
 |---|---|---|
-| `ENQUEUED` | 链接写完、`FetchQueue.enqueue` 写一行 | `OK` |
+| `ENQUEUED` | 链接写完、`IngestionRouter.enqueueWeb` 写一行（同时落一条 `tasks` 行） | `OK` |
 | `FETCH_START` | **只有取页失败**才出现（带错误码与耗时） | `FAILED` |
 | `FETCH_HTTP` | 取页成功，或 1.1.0 的 Jina 失败回落 | `OK`：Jina 路径（message `Jina · HTTP n`）或本地路径（`HTTP n`，有 Jina 时带 `· 本地`）；`DEGRADED`：Jina 失败后回落（message 含 Jina 错误码/HTTP，然后**还会有下一条 FETCH_HTTP/OK**） |
 | `EXTRACT` | 抽取结束 | `OK`，或 `DEGRADED`（readability 抽不出正文、降级成 `body.text()`），或 `FAILED` |
@@ -45,7 +45,7 @@
 **排查顺序**（按记录为空/不全时依次问）：
 
 1. **连 `ENQUEUED` 都没有** → 入队失败：看 `Shiguang/Capture` 的「入队抓取失败 trace=…」；或条目是 `Duplicate` 走的是返回原条目（不新建、不重抓）。此时 UI 仍显示「待抓取」是抓取失败被吞了（`onLinkSaved` 的失败不影响已保存）。
-2. **只有 `ENQUEUED`** → Worker 没跑或没轮到：约束是 `NetworkType.CONNECTED`；冷启动时 `Shiguang` 会打「补排待抓取 N 条」（`reschedulePendingFetches`，上限 20 条/次）；`adb shell dumpsys jobscheduler | findstr dev.lumen.note` 看有没有排上。
+2. **只有 `ENQUEUED`** → Worker 没跑或没轮到：约束是 `NetworkType.CONNECTED`；冷启动时 `Shiguang` 会打「补排待抓取 N 条」（`IngestionRouter.reschedulePending`，上限 20 条/次）；`adb shell dumpsys jobscheduler | findstr dev.lumen.note` 看有没有排上；另可看 `tasks` 表该行是否仍 `PENDING`。
 3. **有 `FETCH_START/FAILED`** → 按 §3 查错误码。
 4. **有 `EXTRACT/FAILED`** → message 里是异常类名或「正文为空」，对应 `EXTRACT_FAILED` / `EMPTY_DOCUMENT`。
 5. **有 `SNAPSHOT/FAILED`** → `TOO_LARGE`（快照 > 4 MiB）或 `DISK_FULL`（写盘异常）。
@@ -133,7 +133,7 @@ for row in con.execute(
 | 订阅 XML 地址报「这个地址不是网页（不是 HTML）」 | 响应头 Content-Type 是不是 `text/xml` | P8 已修：`PageFetcher.isXml` 放行 `text/xml` / `*+xml`，XML 用 `Parser.xmlParser()`（§13.2）——订阅刷新走的还是同一条 `PageFetcher`（§14.1） |
 | 返回后**第二次**点左上角铃铛直接白屏 | NavHost 转场是否 None、onBack 有没有 `popBackIfOn` | P8 已修：默认转场里上一屏「返回」与铃铛同位置重叠 → 二次 pop → 回退栈空（§13.3）；`P8UiTest` 钉住 |
 | 返回时光流时玻璃门菜单自己开着半屏 | 抽屉 close 是否等完才导航 | P8：`scope.launch { drawerState.close(); onOpenAxis() }`；`P8UiTest` 断言返回后抽屉关着（§13.3） |
-| 订阅页没有新信源 / 信源一直 PENDING 或 FAILED | `feed_sources.lastState` / `lastError`，logcat `Shiguang/Net` | 订阅刷新**不写 `capture_attempts`**（它的 itemId FK 到 items，信源不是 items 行，K52）→ 只能看 `feed_sources.lastState/lastError`；`FeedRefreshQueue` 唯一名 `feed-<sourceId>`、CONNECTED、退避 30s |
+| 订阅页没有新信源 / 信源一直 PENDING 或 FAILED | `feed_sources.lastState` / `lastError`，logcat `Shiguang/Net` | 订阅刷新**不写 `capture_attempts`**（它的 itemId FK 到 items，信源不是 items 行，K52）→ 只能看 `feed_sources.lastState/lastError`；2.0 起统一走 `IngestionRouter.enqueueFeed`（`tasks` 行 kind=FETCH、contentType=rss.feed）→ `TaskWorker`（唯一名 `task-fetch`、CONNECTED、退避 30s×2^(n−1)、3 次后 DEAD） |
 | 订阅的「最新」不是最新那条 | `feed_entries.position` | `position` 0 = 最新，每次刷新重排（K48）；`digestFeed` 按 position 不看 pubDate |
 | 在盒子里新建的便签跑到「未归类」 | `TimelineViewModel.captureTargetFor(filter)` → `destination` → `CaptureService.categoryIdOf` | P9 修：Box→`CaptureTarget(filter.id)`，Uncategorized→显式 `CaptureTarget(null)`，All→null（走 `defaultCategoryId`）；查 `CaptureLayerTest`/`P9LayerTest.captureTargetFor` |
 | 拆分后没有藤蔓 / 「关联 N 篇」不出现 / 锚点不重 | `item_group_members` 有人吗；`TimelineUiState.linkCounts` 是否 combine 进来；`item_group_anchors` 有没有行 | **P10 起是组不是边**：自动 `CaptureService.submitSplit` → `groups.join([noteId, linkId])`；手动从顶栏「多选」选条目 → `joinItems`；角标 = 组内人数 − 1（对称）；**1.1.0 锚点**在 `item_group_anchors`，`join` 取选定顺序第一篇，`leave` 顺位；`TimelineUiState.groupVines` 是否带出看 `observeGroupMap`（[[D-005]] §16.4） |

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.lumen.note.core.model.CaptureState
 import dev.lumen.note.core.model.GroupVineInfo
@@ -75,94 +77,107 @@ fun ItemRow(
     connectedToNext: Boolean = false,
     /** 1.1.0：上方紧邻同组；在卡片顶边露出一点藤蔓。 */
     connectedFromPrev: Boolean = false,
+    /**
+     * P17 修复：卡片下方的留白归卡片自己所有（而不是 LazyColumn 的 spacedBy）。
+     * 覆盖层按整块 Box 烘焙，只有把留白算进 Box，向下伸的藤才能越过留白、
+     * 真正接到下一张卡向上伸的藤尖上，不再在间隙处断开。
+     */
+    bottomGutter: Dp = 0.dp,
 ) {
     val vineLevel = groupVine?.vineLevel(item.id) ?: 0
     val hasOverlay = vineLevel > 0 || connectedToNext || connectedFromPrev
     Box(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            // 1dp 细边、无阴影（[[D-005]] §8.3）。阴影在浅色莫兰迪底上显脏，
-            // 用一条 outlineVariant 的分隔线代替层级感。
-            border = BorderStroke(
-                1.dp,
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-            ),
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        // P17 修复：卡片下方留白归卡片自己，覆盖层（matchParentSize）才能把藤画进留白、
+        // 与下一张卡向上伸的藤尖接上。
+        Column {
+            Surface(
+                onClick = onClick,
+                modifier = modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                // 1dp 细边、无阴影（[[D-005]] §8.3）。阴影在浅色莫兰迪底上显脏，
+                // 用一条 outlineVariant 的分隔线代替层级感。
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
             ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(
-                        text = item.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Timestamp(item.createdAt, Modifier.padding(start = 12.dp))
-                }
-
-                // P14：每条正文的 lineSequence 摘要只在 item 变时算一次，别每次重组重跑。
-                val preview = remember(item) { previewOf(item) }
-                if (preview.isNotBlank()) {
-                    Text(
-                        text = preview,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = kindLabel(item),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val state = stateLabel(item)
-                    if (state != null) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.Top) {
                         Text(
-                            text = " · $state",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                            text = item.displayTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Timestamp(item.createdAt, Modifier.padding(start = 12.dp))
+                    }
+
+                    // P14：每条正文的 lineSequence 摘要只在 item 变时算一次，别每次重组重跑。
+                    val preview = remember(item) { previewOf(item) }
+                    if (preview.isNotBlank()) {
+                        Text(
+                            text = preview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (item.pinned) {
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = " · 置顶",
+                            text = kindLabel(item),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    // 归类入口（[[D-005]] §8.5 的列表路径）。
-                    // 用 Spacer 把按钮推到行尾，而不是给它 weight：
-                    // weight 会让按钮吃掉剩余宽度，长标题行里的点击热区变得不可预测。
-                    Spacer(Modifier.weight(1f))
-                    if (onClassify != null) {
-                        TextButton(
-                            onClick = onClassify,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        ) {
+                        val state = stateLabel(item)
+                        if (state != null) {
                             Text(
-                                text = "移入盒子",
+                                text = " · $state",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (item.pinned) {
+                            Text(
+                                text = " · 置顶",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
+                        // 归类入口（[[D-005]] §8.5 的列表路径）。
+                        // 用 Spacer 把按钮推到行尾，而不是给它 weight：
+                        // weight 会让按钮吃掉剩余宽度，长标题行里的点击热区变得不可预测。
+                        Spacer(Modifier.weight(1f))
+                        if (onClassify != null) {
+                            TextButton(
+                                onClick = onClassify,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = "移入盒子",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+
+                    if (linkedCount > 0) {
+                        LinkedVineStrip(linkedCount)
                     }
                 }
-
-                if (linkedCount > 0) {
-                    LinkedVineStrip(linkedCount)
-                }
+            }
+            if (bottomGutter > 0.dp) {
+                Spacer(Modifier.height(bottomGutter))
             }
         }
 
@@ -174,6 +189,8 @@ fun ItemRow(
             val vineShade = scheme.scrim.copy(alpha = 0.36f)
             val vineHighlight = scheme.secondary.copy(alpha = 0.44f)
             val anchor = groupVine?.isAnchor(item.id) == true
+            // F2：果子 0–2 枚按 item id 做 seed（同一张卡稳定，不闪）。
+            val berrySeed = item.id.hashCode()
             val description = when {
                 vineLevel > 0 -> "同组藤蔓覆盖 $vineLevel 档"
                 connectedFromPrev -> "接上一张的藤蔓"
@@ -183,8 +200,8 @@ fun ItemRow(
             // 不让 drawWithCache 因 lambda 重建而每次重组重烘。P14 的 isolatedDrawLayer
             // 仍然留着（同层重录时不至于冒到根 layer）。
             val overlay = remember(
-                vineLevel, anchor, connectedFromPrev, connectedToNext,
-                vineColor, vineAccent, vineShade, vineHighlight,
+                vineLevel, anchor, connectedFromPrev, connectedToNext, bottomGutter,
+                vineColor, vineAccent, vineShade, vineHighlight, berrySeed,
             ) {
                 Modifier
                     .matchParentSize()
@@ -195,10 +212,12 @@ fun ItemRow(
                         anchor = anchor,
                         fromPrev = connectedFromPrev,
                         toNext = connectedToNext,
+                        bottomGutter = bottomGutter,
                         color = vineColor,
                         accent = vineAccent,
                         shade = vineShade,
                         highlight = vineHighlight,
+                        berrySeed = berrySeed,
                     )
             }
             Spacer(overlay)

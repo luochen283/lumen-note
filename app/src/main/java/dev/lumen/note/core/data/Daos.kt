@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -75,6 +76,15 @@ interface ItemDao {
     /** 去重只看未删除的：同一条链接删了再加回来，应该允许重新建条目。 */
     @Query("SELECT * FROM items WHERE url = :url AND deletedAt IS NULL LIMIT 1")
     suspend fun findByUrl(url: String): ItemEntity?
+
+    /**
+     * 2.0 修正：在一批 id 中筛出**未进回收站**的。
+     *
+     * 并组（[ItemGroupDao]）只应看见活条目；回收站里的旧行即使还留着成员行，
+     * 也不能被选中、搬组或参与人数统计（与 F6 的读路径同一口径）。
+     */
+    @Query("SELECT id FROM items WHERE id IN (:ids) AND deletedAt IS NULL")
+    suspend fun aliveIds(ids: List<String>): List<String>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: ItemEntity)
@@ -408,25 +418,12 @@ data class FeedEntryCount(
 @Dao
 interface ItemGroupDao {
 
-    /**
-     * 每条文档「同组其他成员」的篇数（藤蔓徽标用）。
-     *
-     * 组内 N 条 → 每条的计数都是 N−1（对称，这是组相对「边」的直接收益）。
-     * `> 1` 过滤掉只剩自己一人的组（CASCADE 删条目后可能剩下）。
-     */
-    @Query(
-        "SELECT m.itemId AS id, " +
-            "(SELECT COUNT(*) FROM item_group_members m2 WHERE m2.groupId = m.groupId) - 1 AS memberCount " +
-            "FROM item_group_members m " +
-            "WHERE (SELECT COUNT(*) FROM item_group_members m3 WHERE m3.groupId = m.groupId) > 1"
-    )
-    fun observeCounts(): Flow<List<GroupMemberCount>>
-
-    /** 详情页「关联文档」：同组的其他条目（排除已软删的）。 */
+    /** 详情页「关联文档」：同组的其他条目（自己和兄弟都排除已软删的）。 */
     @Query(
         "SELECT * FROM items WHERE deletedAt IS NULL AND id IN (" +
             "SELECT sibling.itemId FROM item_group_members me " +
             "JOIN item_group_members sibling ON sibling.groupId = me.groupId " +
+            "JOIN items ime ON ime.id = me.itemId AND ime.deletedAt IS NULL " +
             "WHERE me.itemId = :itemId AND sibling.itemId != :itemId" +
             ") ORDER BY createdAt DESC"
     )
@@ -438,21 +435,43 @@ interface ItemGroupDao {
      */
     @Query(
         "SELECT g.id AS id, g.createdAt AS createdAt, " +
-            "(SELECT a.itemId FROM item_group_anchors a WHERE a.groupId = g.id) AS anchorItemId " +
+            "(SELECT a.itemId FROM item_group_anchors a JOIN items ia ON ia.id = a.itemId " +
+            "WHERE a.groupId = g.id AND ia.deletedAt IS NULL) AS anchorItemId " +
             "FROM item_groups g JOIN item_group_members m ON m.groupId = g.id " +
-            "WHERE m.itemId = :itemId LIMIT 1"
+            "JOIN items i ON i.id = m.itemId " +
+            "WHERE m.itemId = :itemId AND i.deletedAt IS NULL LIMIT 1"
     )
     fun observeGroupOf(itemId: String): Flow<ItemGroupRow?>
 
-    @Query("SELECT groupId FROM item_group_members WHERE itemId = :itemId")
+    /** 2.0：回收站条目对组完全不可见（软删行留着，等恢复/清理；下面所有组查询都只看活条目）。 */
+    @Query(
+        "SELECT m.groupId FROM item_group_members m JOIN items i ON i.id = m.itemId " +
+            "WHERE m.itemId = :itemId AND i.deletedAt IS NULL"
+    )
     suspend fun groupIdOf(itemId: String): String?
 
-    @Query("SELECT COUNT(*) FROM item_group_members WHERE groupId = :groupId")
+    @Query(
+        "SELECT COUNT(*) FROM item_group_members m JOIN items i ON i.id = m.itemId " +
+            "WHERE m.groupId = :groupId AND i.deletedAt IS NULL"
+    )
     suspend fun memberCount(groupId: String): Int
 
-    /** 一个组里的全部 itemId。并组时**整组搬**，不是只搬用户选中的那几条。 */
-    @Query("SELECT itemId FROM item_group_members WHERE groupId = :groupId")
+    /** 一个组里的全部**活** itemId。并组时**整组搬**，不是只搬用户选中的那几条。 */
+    @Query(
+        "SELECT m.itemId FROM item_group_members m JOIN items i ON i.id = m.itemId " +
+            "WHERE m.groupId = :groupId AND i.deletedAt IS NULL"
+    )
     suspend fun membersOf(groupId: String): List<String>
+
+    /** 2.0：含回收站行的原始成员。并组时整组搬，连软删行也搬走，恢复后仍能回到新组。 */
+    @Query("SELECT itemId FROM item_group_members WHERE groupId = :groupId")
+    suspend fun allMembersOf(groupId: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM item_group_members WHERE groupId = :groupId")
+    suspend fun rawMemberCount(groupId: String): Int
+
+    @Query("SELECT groupId FROM item_group_members WHERE itemId = :itemId")
+    suspend fun rawGroupIdOf(itemId: String): String?
 
     @Insert
     suspend fun insertGroup(group: ItemGroupEntity)
@@ -479,9 +498,13 @@ interface ItemGroupDao {
 
     // ---- P11（1.1.0）：锚点 = 用户第一个选定的那篇（[GroupMemberRow.anchorItemId]）
 
-    @Query("SELECT itemId FROM item_group_members WHERE groupId = :groupId ORDER BY joinedAt ASC LIMIT 1")
+    @Query(
+        "SELECT m.itemId FROM item_group_members m JOIN items i ON i.id = m.itemId " +
+            "WHERE m.groupId = :groupId AND i.deletedAt IS NULL ORDER BY m.joinedAt ASC LIMIT 1"
+    )
     suspend fun firstMember(groupId: String): String?
 
+    /** 锚点行即使条目在回收站里也保留：读路径会隐藏它，恢复后仍能重新生效；写路径不因此另立锚点。 */
     @Query("SELECT itemId FROM item_group_anchors WHERE groupId = :groupId")
     suspend fun anchorOf(groupId: String): String?
 
@@ -497,18 +520,17 @@ interface ItemGroupDao {
      */
     @Query(
         "SELECT m.itemId AS itemId, m.groupId AS groupId, " +
-            "(SELECT a.itemId FROM item_group_anchors a WHERE a.groupId = m.groupId) AS anchorItemId, " +
-            "(SELECT COUNT(*) FROM item_group_members m2 WHERE m2.groupId = m.groupId) AS memberCount " +
-            "FROM item_group_members m " +
-            "WHERE (SELECT COUNT(*) FROM item_group_members m3 WHERE m3.groupId = m.groupId) > 1"
+            "(SELECT a.itemId FROM item_group_anchors a JOIN items ia ON ia.id = a.itemId " +
+            "WHERE a.groupId = m.groupId AND ia.deletedAt IS NULL) AS anchorItemId, " +
+            "(SELECT COUNT(*) FROM item_group_members m2 JOIN items i2 ON i2.id = m2.itemId " +
+            "WHERE m2.groupId = m.groupId AND i2.deletedAt IS NULL) AS memberCount " +
+            "FROM item_group_members m JOIN items i ON i.id = m.itemId " +
+            "WHERE i.deletedAt IS NULL AND " +
+            "(SELECT COUNT(*) FROM item_group_members m3 JOIN items i3 ON i3.id = m3.itemId " +
+            "WHERE m3.groupId = m.groupId AND i3.deletedAt IS NULL) > 1"
     )
     fun observeGroupMap(): Flow<List<GroupMemberRow>>
 }
-
-data class GroupMemberCount(
-    val id: String,
-    val memberCount: Int,
-)
 
 /** `observeGroupOf` 的一行：组本身 + 锚点。 */
 data class ItemGroupRow(
@@ -568,4 +590,95 @@ interface DraftDao {
 
     @Query("DELETE FROM note_drafts WHERE draftKey = :draftKey")
     suspend fun delete(draftKey: String): Int
+}
+
+// ------------------------------------------------ 2.0（B1）：导入作业 / 导入批次
+
+@Dao
+interface ImportJobDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(job: ImportJobEntity)
+
+    @Query("SELECT * FROM import_jobs WHERE id = :id")
+    suspend fun find(id: String): ImportJobEntity?
+
+    /** 启动时找「还没收尾」的作业：有就弹「继续导入 / 放弃并清理」。 */
+    @Query("SELECT * FROM import_jobs WHERE status = :status ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latestWithStatus(status: String): ImportJobEntity?
+
+    @Query("SELECT * FROM import_jobs ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun recent(limit: Int = 20): List<ImportJobEntity>
+
+    @Query("UPDATE import_jobs SET done = :done, updatedAt = :now WHERE id = :id")
+    suspend fun updateProgress(id: String, done: Int, now: Long): Int
+
+    @Query("UPDATE import_jobs SET status = :status, updatedAt = :now WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String, now: Long): Int
+
+    @Query("DELETE FROM import_jobs WHERE id = :id")
+    suspend fun delete(id: String): Int
+}
+
+@Dao
+interface ImportBatchDao {
+
+    @Insert
+    suspend fun insert(batch: ImportBatchEntity): Long
+
+    @Query("SELECT * FROM import_batches WHERE jobId = :jobId ORDER BY batchIndex ASC")
+    suspend fun allFor(jobId: String): List<ImportBatchEntity>
+
+    @Query("SELECT COUNT(*) FROM import_batches WHERE jobId = :jobId")
+    suspend fun countFor(jobId: String): Int
+}
+
+// ------------------------------------------------ 2.0（B4）：任务 outbox
+
+@Dao
+interface TaskDao {
+
+    /** `INSERT OR IGNORE`：同一 dedupeKey 已在队里就什么都不做（幂等入队）。 */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(task: TaskEntity): Long
+
+    @Query("SELECT * FROM tasks WHERE dedupeKey = :dedupeKey LIMIT 1")
+    suspend fun findByDedupe(dedupeKey: String): TaskEntity?
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun find(id: String): TaskEntity?
+
+    @Query(
+        "SELECT * FROM tasks WHERE status = 'PENDING' AND nextAt <= :now " +
+            "ORDER BY nextAt ASC, createdAt ASC LIMIT 1"
+    )
+    suspend fun nextDue(now: Long): TaskEntity?
+
+    @Query("SELECT * FROM tasks ORDER BY createdAt ASC, id ASC")
+    suspend fun all(): List<TaskEntity>
+
+    @Query("SELECT COUNT(*) FROM tasks")
+    suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM tasks WHERE status = :status")
+    suspend fun countByStatus(status: String): Int
+
+    @Query(
+        "UPDATE tasks SET status = :status, attempts = :attempts, nextAt = :nextAt, " +
+            "updatedAt = :now WHERE id = :id"
+    )
+    suspend fun update(id: String, status: String, attempts: Int, nextAt: Long, now: Long): Int
+
+    /**
+     * 原子认领：取出到期的那一条并立刻置 RUNNING。
+     *
+     * 两步包在同一个 `@Transaction` 里——两个 worker 同时来抢，只有一个能把
+     * `status` 从 PENDING 改成 RUNNING（另一次 `nextDue` 已经看不到它）。
+     */
+    @Transaction
+    suspend fun claimNext(now: Long): TaskEntity? {
+        val t = nextDue(now) ?: return null
+        val changed = update(t.id, "RUNNING", t.attempts, t.nextAt, now)
+        return if (changed == 1) t.copy(status = "RUNNING", updatedAt = now) else null
+    }
 }

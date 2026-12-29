@@ -16,6 +16,7 @@ import dev.lumen.note.core.capture.TextBufferKind
 import dev.lumen.note.core.capture.WebBufferKind
 import dev.lumen.note.core.capture.WebModule
 import dev.lumen.note.core.data.BufferRepositoryImpl
+import dev.lumen.note.core.data.BackupImportService
 import dev.lumen.note.core.data.CaptureLogRepositoryImpl
 import dev.lumen.note.core.data.CategoryRepositoryImpl
 import dev.lumen.note.core.data.DraftRepositoryImpl
@@ -40,10 +41,13 @@ import dev.lumen.note.core.model.ModuleHost
 import dev.lumen.note.core.model.ModuleRegistry
 import dev.lumen.note.core.rss.FeedRefreshPipeline
 import dev.lumen.note.core.schedule.CaptureStatistics
-import dev.lumen.note.core.schedule.FetchScheduler
-import dev.lumen.note.core.web.FeedRefreshQueue
+import dev.lumen.note.core.task.ContentRouter
+import dev.lumen.note.core.task.IngestionRouter
+import dev.lumen.note.core.task.TaskDispatch
+import dev.lumen.note.core.task.TaskQueue
+import dev.lumen.note.core.task.WorkManagerTaskDispatch
+import dev.lumen.note.core.task.defaultTaskRouter
 import dev.lumen.note.core.web.FetchPipeline
-import dev.lumen.note.core.web.FetchQueue
 import dev.lumen.note.core.web.JinaFetcher
 import dev.lumen.note.core.web.PageFetcher
 import kotlinx.coroutines.CoroutineScope
@@ -129,7 +133,10 @@ class AppContainer(context: Context) {
     }
 
     /** 1.1.0：Jina Reader 客户端（网页抓取默认路径，失败回落 [pageFetcher]）。 */
-    val jinaFetcher: JinaFetcher by lazy { JinaFetcher() }
+    val jinaFetcher: JinaFetcher by lazy {
+        // P17 · B2：单张上限读设置里的 snapshotMaxBytes（不再写死 4 MiB）。
+        JinaFetcher(limits = { limitsFromPrefs() })
+    }
 
     /**
      * 抓取管线（[[D-005]] §5）。
@@ -138,14 +145,11 @@ class AppContainer(context: Context) {
      * 线程池。低内存设备上同时存在两份是实打实的浪费，且两套连接池会让「共用一个域名的
      * 多次抓取」本该复用的连接全部重建。
      */
-    val pageFetcher: PageFetcher by lazy { PageFetcher() }
-
-    val fetchQueue: FetchQueue by lazy {
-        FetchQueue(appContext, captureLogRepository)
+    val pageFetcher: PageFetcher by lazy {
+        // P17 · B2：单张上限读设置里的 snapshotMaxBytes（不再写死 4 MiB）。
+        PageFetcher(limits = { limitsFromPrefs() })
     }
 
-    /** P9：订阅刷新入队（与 fetchQueue 分开，因为 sourceId 不是 itemId）。 */
-    val feedRefreshQueue: FeedRefreshQueue by lazy { FeedRefreshQueue(appContext) }
 
     val fetchPipeline: FetchPipeline by lazy {
         FetchPipeline(
@@ -197,6 +201,37 @@ class AppContainer(context: Context) {
      * 塞进 `ItemRepository` 会让那个接口继续变胖，且测试里的假实现又得多写一个空方法（K16）。
      */
     val exportService: ExportService by lazy { ExportService(database) }
+
+    /** 2.0 · B1：备份导入引擎（导出仍是 [exportService]）。 */
+    val backupImportService: BackupImportService by lazy { BackupImportService(database) }
+
+    /**
+     * 2.0 · B4：`tasks` outbox 的入队口与内容路由。
+     *
+     * 第②③步：网页抓取 + RSS 刷新都已经包成 `Processor` 挂到 [taskRouter]，
+     * 旧的 `FetchQueue` / `FeedRefreshQueue` 直连已删——所有后台活只走 [ingestionRouter]。
+     */
+    val taskQueue: TaskQueue by lazy { TaskQueue(database.taskDao()) }
+
+    val taskRouter: ContentRouter by lazy { defaultTaskRouter(fetchPipeline, feedRefreshPipeline) }
+
+    /** 2.0 · B4：队列 → WorkManager 的唤醒口（唯一名按 kind 分）。 */
+    val taskDispatch: TaskDispatch by lazy { WorkManagerTaskDispatch(appContext) }
+
+    /** 2.0 · B4（第③步）：摄取路由 —— 捕获 / 重试 / 启动补排都只走这里。 */
+    val ingestionRouter: IngestionRouter by lazy {
+        IngestionRouter(
+            queue = taskQueue,
+            dispatch = taskDispatch,
+            logs = captureLogRepository,
+        )
+    }
+
+    /** P17 · B2：从 DataStore 现读一份快照限额（PageFetcher / JinaFetcher 共用）。 */
+    private suspend fun limitsFromPrefs(): SnapshotLimits {
+        val p = prefsStore.flow.first()
+        return SnapshotLimits(maxBytes = p.snapshotMaxBytes, quotaBytes = p.snapshotQuotaBytes)
+    }
 
     /**
      * 注册表（[[D-005]] §6）。**新增内容类型 = 新建一个模块类 + 这一行**。
@@ -255,14 +290,10 @@ class AppContainer(context: Context) {
             modules = captureModules,
             items = itemRepository,
             defaultCategoryId = { prefsStore.flow.first().defaultCategoryId },
-            // P7：调度面从构造函数回调提成 FetchScheduler（数据面 / 调度面分离）。
-            // 链接落库之后才排抓取。放在这里而不是 WebModule 里：
-            // 模块不该知道「这个应用用 WorkManager」。见 CaptureScheduler 的注释。
-            // P9：RSS 的 id 是 sourceId → 走 feedRefreshQueue，不走 FetchQueue。
-            scheduler = FetchScheduler(
-                enqueue = { itemId, traceId -> fetchQueue.enqueue(itemId, traceId) },
-                enqueueFeed = { sourceId, _ -> feedRefreshQueue.enqueue(sourceId) },
-            ),
+            // P7：调度面从构造函数回调提成 CaptureScheduler（数据面 / 调度面分离）。
+            // 2.0 · B4（第③步）：调度面换成 ingestionRouter —— 网页 / RSS 都落一行 `tasks`，
+            // 再由 TaskWorker 经 ContentRouter 选 Processor；旧的 FetchQueue / FeedRefreshQueue 已删。
+            scheduler = ingestionRouter,
             statistics = captureStatistics,
             isModuleActive = { id -> moduleHost.isActive(id) },
             feeds = feedRepository,

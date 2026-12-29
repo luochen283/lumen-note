@@ -13,18 +13,24 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.lumen.note.core.design.swipeHorizontal
 import dev.lumen.note.core.model.Item
 import dev.lumen.note.core.model.ItemKind
 import dev.lumen.note.feature.timeline.GLASS_DOOR_SCRIM_TAG
 import dev.lumen.note.feature.timeline.TIMELINE_GESTURE_TAG
+import dev.lumen.note.feature.timeline.TITLE_SELECT_TAG
 import dev.lumen.note.feature.timeline.TimelineScreen
 import dev.lumen.note.feature.timeline.TimelineViewModel
 import dev.lumen.note.ui.ShiguangNavHost
 import dev.lumen.note.ui.theme.ShiguangTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +53,25 @@ class P16UiTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @Before
+    @After
+    fun clearTestItems() {
+        val c = ApplicationProvider.getApplicationContext<ShiguangApp>().container
+        val rows = runBlocking {
+            c.itemRepository.observeRecent().first() + c.itemRepository.observeRecycleBin().first()
+        }
+        runBlocking { rows.forEach { c.itemRepository.hardDelete(it.id) } }
+    }
+
+    /** 点完「删除」后：主线程 coroutine 要跑完 Room 的挂起调用才会改 selecting。 */
+    private fun drainMain() {
+        repeat(8) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+            if (!compose.mainClock.autoAdvance) compose.mainClock.advanceTimeBy(50)
+        }
+    }
 
     @Test
     fun `swipeHorizontal 右向左只回调左滑，左向右只回调右滑`() {
@@ -128,13 +153,157 @@ class P16UiTest {
     }
 
     @Test
-    fun `顶栏多选仍保留为可见入口`() {
+    fun `点标题拾光二字进入多选，顶栏不再有多选按钮`() {
         compose.setContent { ShiguangTheme { ShiguangNavHost() } }
         compose.mainClock.advanceTimeBy(1000)
 
-        compose.onNodeWithText("多选").performClick()
+        // 2.0 · F3：顶栏「多选」文字按钮已移除。
+        compose.onNodeWithText("多选").assertDoesNotExist()
+        // 点「拾光」二字进入多选，标题变成「已选 n」。
+        compose.onNodeWithTag(TITLE_SELECT_TAG).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("已选 0 条").assertExists()
+        compose.onNodeWithText("已选 0").assertExists()
+    }
+
+    @Test
+    fun `点标题以外位置不进入多选`() {
+        compose.setContent { ShiguangTheme { ShiguangNavHost() } }
+        compose.mainClock.advanceTimeBy(1000)
+
+        compose.onNodeWithText("搜标题、正文或链接").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("已选 0 条").assertDoesNotExist()
+    }
+
+    @Test
+    fun `多选态存 SavedStateHandle，重建后选中集合不变且保序`() {
+        val c = ApplicationProvider.getApplicationContext<ShiguangApp>().container
+        val handle = SavedStateHandle()
+        val first = TimelineViewModel(
+            items = c.itemRepository,
+            categories = c.categoryRepository,
+            capture = c.captureService,
+            groups = c.itemGroupRepository,
+            buffer = c.bufferRepository,
+            savedStateHandle = handle,
+        )
+        first.enterSelection()
+        first.toggleSelection("p16-a")
+        first.toggleSelection("p16-b")
+        assertEquals(true, first.selecting.value)
+        assertEquals(listOf("p16-a", "p16-b"), first.selectedIds.value)
+
+        // 模拟旋转 / 进程重建：同一份 SavedStateHandle 再建一个 ViewModel。
+        val recreated = TimelineViewModel(
+            items = c.itemRepository,
+            categories = c.categoryRepository,
+            capture = c.captureService,
+            groups = c.itemGroupRepository,
+            buffer = c.bufferRepository,
+            savedStateHandle = handle,
+        )
+        assertEquals(true, recreated.selecting.value)
+        assertEquals("选中顺序（第一条 = 组锚点）也要保留", listOf("p16-a", "p16-b"), recreated.selectedIds.value)
+
+        recreated.toggleSelection("p16-a")
+        assertEquals(listOf("p16-b"), recreated.selectedIds.value)
+        recreated.exitSelection()
+        assertEquals(false, recreated.selecting.value)
+        assertEquals(emptyList<String>(), recreated.selectedIds.value)
+    }
+
+    @Test
+    fun `多选删除：选一条点删除进回收站并退出选择态`() {
+        val container = ApplicationProvider.getApplicationContext<ShiguangApp>().container
+        runBlocking {
+            container.itemRepository.insert(note("p16-del-s", "待删一条"))
+            container.itemRepository.insert(note("p16-del-keep", "留下一条"))
+        }
+        val vm = TimelineViewModel(
+            items = container.itemRepository,
+            categories = container.categoryRepository,
+            capture = container.captureService,
+            groups = container.itemGroupRepository,
+            buffer = container.bufferRepository,
+        )
+        compose.setContent {
+            ShiguangTheme {
+                TimelineScreen(
+                    onOpenItem = {},
+                    onNewNote = {},
+                    onOpenBoxes = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(TITLE_SELECT_TAG).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("待删一条").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("已选 1 条").assertExists()
+
+        compose.onNodeWithText("删除").performClick()
+        drainMain()
+        assertEquals("删除后应退出选择态", false, vm.selecting.value)
+        assertEquals(emptyList<String>(), vm.selectedIds.value)
+
+        runBlocking {
+            assertTrue(
+                "删掉的条目不该还在时光流",
+                container.itemRepository.observeRecent().first().none { it.id == "p16-del-s" },
+            )
+            assertTrue(
+                "应在回收站",
+                container.itemRepository.observeRecycleBin().first().any { it.id == "p16-del-s" },
+            )
+        }
+        compose.onNodeWithText("已选 0 条").assertDoesNotExist()
+    }
+
+    @Test
+    fun `多选删除：选两条点删除都进回收站`() {
+        val container = ApplicationProvider.getApplicationContext<ShiguangApp>().container
+        runBlocking {
+            container.itemRepository.insert(note("p16-del-m1", "多选甲"))
+            container.itemRepository.insert(note("p16-del-m2", "多选乙"))
+        }
+        val vm = TimelineViewModel(
+            items = container.itemRepository,
+            categories = container.categoryRepository,
+            capture = container.captureService,
+            groups = container.itemGroupRepository,
+            buffer = container.bufferRepository,
+        )
+        compose.setContent {
+            ShiguangTheme {
+                TimelineScreen(
+                    onOpenItem = {},
+                    onNewNote = {},
+                    onOpenBoxes = {},
+                    viewModel = vm,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(TITLE_SELECT_TAG).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("多选甲").performClick()
+        compose.onNodeWithText("多选乙").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("已选 2 条").assertExists()
+
+        compose.onNodeWithText("删除").performClick()
+        drainMain()
+        assertEquals("删除后应退出选择态", false, vm.selecting.value)
+
+        runBlocking {
+            val recent = container.itemRepository.observeRecent().first().map { it.id }
+            val trash = container.itemRepository.observeRecycleBin().first().map { it.id }
+            assertTrue("两条都不在时光流：$recent", "p16-del-m1" !in recent && "p16-del-m2" !in recent)
+            assertTrue("两条都在回收站：$trash", "p16-del-m1" in trash && "p16-del-m2" in trash)
+        }
     }
 
     private fun note(id: String, title: String) = Item(

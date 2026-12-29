@@ -2,7 +2,6 @@ package dev.lumen.note
 
 import android.app.Application
 import android.util.Log
-import dev.lumen.note.core.web.reschedulePendingFetches
 import kotlinx.coroutines.launch
 
 /**
@@ -53,10 +52,11 @@ class ShiguangApp : Application() {
         //
         // 放在 bootstrap 之后单独 launch：两件事互不依赖，分开之后任何一边慢或失败
         // 都不会拖住另一边。扫描失败也只是这一轮没补排，不影响启动。
+        // 2.0 · B4（第③步）：补排改走 `IngestionRouter` —— 写 `tasks` 行（dedupe 幂等）
+        // 再按表里是否还有 PENDING 决定要不要唤醒 TaskWorker。
         container.appScope.launch {
-            val rescheduled = reschedulePendingFetches(
+            val rescheduled = container.ingestionRouter.reschedulePending(
                 items = container.itemRepository,
-                queue = container.fetchQueue,
             )
             if (rescheduled > 0) Log.i(TAG, "补排待抓取 $rescheduled 条")
         }
@@ -70,7 +70,7 @@ class ShiguangApp : Application() {
 
     companion object {
         const val TAG = "Shiguang"
-        const val APP_VERSION = "1.6.0"
+        const val APP_VERSION = "2.0.0"
 
         /** 安全读取容器；未初始化时返回 null，调用方自行决定怎么提示。 */
         fun containerOrNull(app: Application): AppContainer? =

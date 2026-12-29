@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -647,10 +648,13 @@ fun DrawScope.drawGroupIvyCoverage(
     accent: Color,
     shade: Color,
     highlight: Color,
+    berrySeed: Int = 0,
+    canvasHeight: Float = size.height,
 ) {
     if (level <= 0) return
     val w = size.width
-    val h = size.height
+    // P17 修复：卡片底部的留白（bottomGutter）不算进卡片本体，覆盖藤仍按卡片高度画。
+    val h = canvasHeight
     if (w <= 0f || h <= 0f) return
     val safeLevel = level.coerceIn(1, 3)
     val u = 1.dp.toPx()
@@ -746,6 +750,29 @@ fun DrawScope.drawGroupIvyCoverage(
             center = Offset(fruit.x - 0.7f * u, fruit.y - 0.8f * u),
         )
     }
+    // F2：每张同组卡的果子 0–2 枚（按 seed 独立判定）；旧版只有锚点那一枚，太少。
+    val berryCount = ivyBerryCount(berrySeed)
+    if (berryCount > 0 && leaves.isNotEmpty()) {
+        val size = leaves.size
+        val i0 = ((berrySeed % size) + size) % size
+        drawIvyBerry(leaves[i0].at, u, accent, highlight)
+        if (berryCount > 1) {
+            val span = size - 1
+            val step = 1 + (((berrySeed / 7) % span) + span) % span
+            drawIvyBerry(leaves[(i0 + step) % size].at, u, accent, highlight)
+        }
+    }
+}
+
+/** 一枚小果：暗底 + 果身 + 高光（和锚点果同一套三层的读法）。 */
+private fun DrawScope.drawIvyBerry(center: Offset, u: Float, accent: Color, highlight: Color) {
+    drawCircle(accent.copy(alpha = accent.alpha * 0.18f), radius = 4.2f * u, center = center)
+    drawCircle(accent.copy(alpha = accent.alpha * 0.92f), radius = 2.1f * u, center = center)
+    drawCircle(
+        highlight.copy(alpha = highlight.alpha * 0.62f),
+        radius = 0.8f * u,
+        center = Offset(center.x - 0.7f * u, center.y - 0.8f * u),
+    )
 }
 
 /**
@@ -760,6 +787,26 @@ fun DrawScope.drawGroupIvyCoverage(
  * 卷须从主藤 18% 处长出。
  * 3/5 参数版本都以 [color] 为基准；5 参数版本允许调用方另外传暗部色与高光色。
  */
+/**
+ * P17 / F2：贴边藤带能往卡片里压多深。
+ *
+ * 卡片形状是 `MaterialTheme.shapes.medium` = 16dp 圆角；旧值 `22f * u` 深过圆角，
+ * 会压进卡片内容区并盖到「关联 n 篇」。改按圆角内收 2dp → 14dp（并保留 22 的上限）。
+ */
+internal fun ivyPeekDepth(unit: Float, cornerRadiusDp: Float = 16f): Float =
+    minOf(22f, cornerRadiusDp - 2f).coerceAtLeast(0f) * unit
+
+/** 封面覆盖的果子数（0–2）：按 seed 独立判定（`50% 有果，其中 15% 两枚`）。 */
+internal fun ivyBerryCount(seed: Int): Int {
+    val h = (seed * 1103515245 + 12345) and 0x7fffffff
+    val r = (h % 1000) / 1000f
+    return when {
+        r < 0.15f -> 2
+        r < 0.50f -> 1
+        else -> 0
+    }
+}
+
 fun DrawScope.drawIvyPeek(downward: Boolean, color: Color, strokeWidth: Float) {
     drawIvyPeek(
         downward = downward,
@@ -776,15 +823,18 @@ fun DrawScope.drawIvyPeek(
     strokeWidth: Float,
     shade: Color,
     highlight: Color,
+    cardHeight: Float = size.height,
+    /** P17 修复：向下伸时，卡片底边以下还要继续画过多少像素的留白（接到下一张卡）。 */
+    bridge: Float = 0f,
 ) {
     val w = size.width
-    val h = size.height
-    if (w <= 0f || h <= 0f) return
+    if (w <= 0f || cardHeight <= 0f) return
     val cx = w * 0.5f
     val u = 1.dp.toPx()
-    val depth = 22f * u
-    val edgeY = if (downward) h else 0f
-    val innerY = if (downward) h - depth else depth
+    val depth = ivyPeekDepth(u)   // F2：14dp（=16dp 圆角 − 2dp），不再 22dp 压进卡片
+    // P17 修复：向下伸的藤要贴在卡片底边（而不是 Box 底边），底边以下留给留白桥接。
+    val edgeY = if (downward) cardHeight else 0f
+    val innerY = if (downward) cardHeight - depth else depth
     val dir = if (downward) 1f else -1f
     val leafFill = color.copy(alpha = color.alpha * 0.28f)
     val leafStroke = color.copy(alpha = color.alpha * 0.86f)
@@ -793,10 +843,12 @@ fun DrawScope.drawIvyPeek(
     // 这样上下两张卡片隔着间距相望时，藤尖方向能对接，看起来是同一根藤穿过去。
     val swing = minOf(4.5f * u, w * 0.12f)
     val twinOffset = minOf(1.4f * u, w * 0.04f)
+    // P17 修复：向下伸的藤带越过卡片底边，继续穿过留白（bridge），到下一张卡顶边。
+    val bridgeEnd = if (downward) bridge.coerceAtLeast(0f) else 0f
     val mainStart = Offset(cx, innerY)
     val mainC1 = Offset(cx + swing, innerY + dir * depth * 0.30f)
     val mainC2 = Offset(cx, edgeY - dir * depth * 0.15f)
-    val mainEnd = Offset(cx, edgeY)
+    val mainEnd = Offset(cx, edgeY + bridgeEnd)
     val mainStem = Path().apply {
         moveTo(mainStart.x, mainStart.y)
         cubicTo(mainC1.x, mainC1.y, mainC2.x, mainC2.y, mainEnd.x, mainEnd.y)
@@ -807,7 +859,7 @@ fun DrawScope.drawIvyPeek(
     val twinStart = Offset(cx + twinOffset, innerY)
     val twinC1 = Offset(cx + twinOffset - swing * 0.95f, innerY + dir * depth * 0.30f)
     val twinC2 = Offset(cx + twinOffset, edgeY - dir * depth * 0.15f)
-    val twinEnd = Offset(cx + twinOffset, edgeY)
+    val twinEnd = Offset(cx + twinOffset, edgeY + bridgeEnd)
     val twinStem = Path().apply {
         moveTo(twinStart.x, twinStart.y)
         cubicTo(twinC1.x, twinC1.y, twinC2.x, twinC2.y, twinEnd.x, twinEnd.y)
@@ -877,6 +929,17 @@ fun DrawScope.drawIvyPeek(
         fill = leafFill,
         stroke = leafStroke,
         strokeWidth = strokeWidth * 0.70f,
+        shade = shade,
+        highlight = highlight,
+    )
+    // F2：贴边小叶片——盖住主藤在卡片边缘的断口，让「接头」看起来是长在边上的
+    drawBostonIvyLeaf(
+        center = Offset(cx, edgeY - dir * 2.8f * u),
+        radius = 2.9f * u,
+        rotationDeg = if (downward) 90f else -90f,
+        fill = leafFill.copy(alpha = leafFill.alpha * 0.95f),
+        stroke = leafStroke,
+        strokeWidth = strokeWidth * 0.58f,
         shade = shade,
         highlight = highlight,
     )
@@ -1691,9 +1754,13 @@ fun Modifier.ivyCoverageLayer(
     accent: Color,
     shade: Color,
     highlight: Color,
+    berrySeed: Int = 0,
+    bottomGutter: Dp = 0.dp,
 ): Modifier = drawWithCache {
     val widthPx = size.width.roundToInt().coerceAtLeast(1)
     val heightPx = size.height.roundToInt().coerceAtLeast(1)
+    val gutterPx = bottomGutter.toPx().coerceAtLeast(0f)
+    val cardHeight = (size.height - gutterPx).coerceAtLeast(1f)
     val bitmap = ImageBitmap(widthPx, heightPx)
     CanvasDrawScope().draw(
         density = this,
@@ -1711,6 +1778,8 @@ fun Modifier.ivyCoverageLayer(
                 accent = accent,
                 shade = shade,
                 highlight = highlight,
+                berrySeed = berrySeed,
+                canvasHeight = cardHeight,
             )
         }
         if (fromPrev) {
@@ -1720,15 +1789,19 @@ fun Modifier.ivyCoverageLayer(
                 strokeWidth = line,
                 shade = shade,
                 highlight = highlight,
+                cardHeight = cardHeight,
             )
         }
         if (toNext) {
+            // P17 修复：向下伸的藤带继续画过卡片下方留白，接到下一张卡向上伸的藤尖。
             drawIvyPeek(
                 downward = true,
                 color = color,
                 strokeWidth = line,
                 shade = shade,
                 highlight = highlight,
+                cardHeight = cardHeight,
+                bridge = gutterPx,
             )
         }
     }

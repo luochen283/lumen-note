@@ -46,17 +46,23 @@ object BirdSprite {
     const val WIDTH = 96
     const val HEIGHT = 48
 
-    private var cached: ImageBitmap? = null
+    /** F5：翅膀两帧（0 = 合 / 1 = 开）。 */
+    const val FRAMES = 2
 
-    /** 取预烘好的贴图。**同一个对象**，不会每次新建。 */
-    fun image(): ImageBitmap = cached ?: bake().also { cached = it }
+    private var cached: Array<ImageBitmap>? = null
+
+    /** 取预烘好的贴图。**同一帧取到的总是同一个对象**，不会每次新建。 */
+    fun image(frame: Int = 0): ImageBitmap {
+        val all = cached ?: Array(FRAMES) { bake(it) }.also { cached = it }
+        return all[frame.coerceIn(0, FRAMES - 1)]
+    }
 
     /** 仅供测试：清掉缓存，重新烘一张。 */
     internal fun resetForTest() {
         cached = null
     }
 
-    private fun bake(): ImageBitmap {
+    private fun bake(frame: Int): ImageBitmap {
         val bitmap = ImageBitmap(WIDTH, HEIGHT)
         val canvas = Canvas(bitmap)
 
@@ -183,6 +189,7 @@ object BirdSprite {
             // 浅色颊斑（让圆头看起来是小鸣禽）
             drawOval(cheek, topLeft = Offset(68.5f, 17.5f), size = Size(12.5f, 7.2f))
 
+            if (frame == 0) {
             // ---- 收拢的翅 ----
             drawPath(
                 Path().apply {
@@ -220,6 +227,39 @@ object BirdSprite {
                 wingLow,
                 style = Stroke(width = 1f, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
+            } else {
+                // F5 开翅帧：翅膀从肩背抬起（上举），初级飞羽张开
+                drawPath(
+                    Path().apply {
+                        moveTo(61f, 23f)
+                        cubicTo(57.5f, 16f, 49f, 7f, 35f, 2.2f)
+                        cubicTo(39.5f, 10f, 45.5f, 19f, 47f, 29.5f)
+                        cubicTo(51.5f, 28.5f, 57f, 26f, 61f, 24f)
+                        close()
+                    },
+                    wing,
+                )
+                drawPath(
+                    Path().apply { moveTo(60.5f, 22.4f); cubicTo(57f, 15.4f, 49f, 7f, 35.6f, 3f) },
+                    wingTop,
+                    style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    Path().apply { moveTo(55f, 19.5f); cubicTo(50.5f, 12.5f, 44f, 7.4f, 38f, 4.8f) },
+                    wingStreak,
+                    style = Stroke(width = 1.1f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    Path().apply { moveTo(53f, 23f); cubicTo(49.5f, 16.5f, 44f, 11f, 39.5f, 7.5f) },
+                    wingStreak,
+                    style = Stroke(width = 1f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    Path().apply { moveTo(51.5f, 27f); cubicTo(48.5f, 20.5f, 44f, 15f, 40.5f, 11f) },
+                    wingLow,
+                    style = Stroke(width = 1f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
 
             // ---- 短而细的尖喙（和乌鸦的厚长喙区分）----
             drawPath(

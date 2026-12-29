@@ -215,6 +215,61 @@ class P11DataTest {
     // ---------------------------------------------- ④ 组锚点
 
     @Test
+    fun `软删恢复硬删：关联计数与藤蔓同步变化`() = runTest {
+        addItem("a")
+        addItem("b")
+        addItem("c")
+        groups.join(listOf("a", "b", "c"), now = 100L).getOrThrow()
+
+        val initialCounts = groups.observeCounts().first()
+        val initialVines = groups.observeGroupMap().first()
+        assertEquals(mapOf("a" to 2, "b" to 2, "c" to 2), initialCounts)
+        assertEquals(3, initialVines.size)
+        assertEquals("锚点 a 比同组多一档", 3, initialVines["a"]!!.vineLevel("a"))
+        assertEquals(2, initialVines["b"]!!.vineLevel("b"))
+
+        // 软删 b：角标与藤蔓必须同时减少。
+        items.softDelete("b", now = 200L).getOrThrow()
+        assertEquals("软删后只剩 a/c 互认", mapOf("a" to 1, "c" to 1), groups.observeCounts().first())
+        val afterSoftDelete = groups.observeGroupMap().first()
+        assertEquals(2, afterSoftDelete.size)
+        assertEquals(2, afterSoftDelete["a"]!!.memberCount)
+        assertEquals("锚点仍在时 a 比 c 多一档", 2, afterSoftDelete["a"]!!.vineLevel("a"))
+        assertEquals(1, afterSoftDelete["c"]!!.vineLevel("c"))
+
+        // 恢复 b：两边同时回来。
+        items.restore("b", now = 300L).getOrThrow()
+        assertEquals(initialCounts, groups.observeCounts().first())
+        assertEquals(initialVines.keys, groups.observeGroupMap().first().keys)
+        assertEquals(3, groups.observeGroupMap().first()["a"]!!.vineLevel("a"))
+
+        // 硬删 b：CASCADE 删成员行，两边同时掉。
+        items.hardDelete("b").getOrThrow()
+        assertEquals(mapOf("a" to 1, "c" to 1), groups.observeCounts().first())
+        assertEquals(setOf("a", "c"), groups.observeGroupMap().first().keys)
+    }
+
+    @Test
+    fun `锚点软删后暂由其余成员按人数算档，恢复后锚点回来`() = runTest {
+        addItem("a")
+        addItem("b")
+        addItem("c")
+        groups.join(listOf("a", "b", "c"), now = 100L).getOrThrow()
+
+        items.softDelete("a", now = 200L).getOrThrow()
+        val vines = groups.observeGroupMap().first()
+        assertNull("锚点被软删时 anchorItemId 为空", vines["b"]!!.anchorItemId)
+        assertEquals(1, vines["b"]!!.vineLevel("b"))
+        assertEquals(1, vines["c"]!!.vineLevel("c"))
+        assertEquals(mapOf("b" to 1, "c" to 1), groups.observeCounts().first())
+
+        items.restore("a", now = 300L).getOrThrow()
+        val restored = groups.observeGroupMap().first()
+        assertEquals("a", restored["b"]!!.anchorItemId)
+        assertEquals(3, restored["a"]!!.vineLevel("a"))
+    }
+
+    @Test
     fun `锚点是第一个选定的，之后并组保留，移出后顺位，解散清空`() = runTest {
         addItem("a")
         addItem("b")
@@ -258,5 +313,41 @@ class P11DataTest {
         assertTrue("只剩一人要解散", groups.observeGroupMap().first().isEmpty())
         assertEquals(0, db.itemGroupDao().groupCount())
         assertNull("解散时锚点行一并清掉", db.itemGroupDao().anchorOf(groupId))
+    }
+
+    @Test
+    fun `回收站隔离：软删条目不进组也不参与并组，恢复后回到原组`() = runTest {
+        addItem("a")
+        addItem("b")
+        addItem("c")
+        addItem("d")
+        groups.join(listOf("a", "b"), now = 100L).getOrThrow()
+        items.softDelete("a", now = 200L).getOrThrow()
+
+        // 软删的 a 对组写路径也完全不可见。
+        assertNull("回收站里的条目不属于任何组", groups.observeGroupOf("a").first())
+        assertNull(db.itemGroupDao().groupIdOf("a"))
+        assertEquals("并把组里的回收站 a 与 d 尝试并组：不能拉进组", 0, groups.join(listOf("a", "d"), now = 300L).getOrThrow().members)
+        assertNull("d 不能因为指向回收站条目而建组", db.itemGroupDao().groupIdOf("d"))
+
+        // 活着的 b 与 d 并组：不把回收站 a 算进人数，但整组搬时连它一起搬走。
+        val joined = groups.join(listOf("b", "d"), now = 400L).getOrThrow()
+        assertEquals(2, joined.members)
+        val map = groups.observeGroupMap().first()
+        assertEquals(setOf("b", "d"), map.keys)
+        assertNull("回收站 a 不该被搬进新组人数里", map["a"])
+
+        // 软删条目 leave 是空操作：不能把活人的组解散。
+        groups.leave("a").getOrThrow()
+        assertNotNull("活着的 b 还在组里", db.itemGroupDao().groupIdOf("b"))
+
+        // 恢复 a：旧成员行还在（并组时跟着搬到目标组），回到同一组。
+        items.restore("a", now = 500L).getOrThrow()
+        val restored = groups.observeGroupMap().first()
+        assertEquals(setOf("a", "b", "d"), restored.keys)
+        assertEquals(3, restored["a"]!!.memberCount)
+        assertEquals(joined.groupId, restored["a"]!!.groupId)
+        assertEquals("锚点行保留，恢复后仍是第一个选定的 a", "a", restored["a"]!!.anchorItemId)
+        assertEquals("a", restored["b"]!!.anchorItemId)
     }
 }

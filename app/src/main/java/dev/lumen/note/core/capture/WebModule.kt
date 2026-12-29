@@ -12,7 +12,7 @@ import dev.lumen.note.core.model.ItemRepository
  * 网页模块。
  *
  * **P2 阶段只写占位行**：`captureState = PENDING`、标题暂用站点名，
- * 真正的抓取在 P4 由 `FetchSnapshotWorker` 接手（[[D-005]] §4.3）。
+ * 真正的抓取在 2.0 起由 `TaskQueue` + `TaskWorker` 接手（[[D-005]] §4.3）。
  *
  * 这样拆的理由：先让「链接能进列表、时间戳对、能去重」这三件事可验收，
  * 再把抓取接上去。抓取一旦提前混进来，P2 的失败点会从 1 个变成 5 个

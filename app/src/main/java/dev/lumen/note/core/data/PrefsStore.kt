@@ -42,6 +42,10 @@ data class UserPrefs(
     val snapshotMaxBytes: Long = SnapshotStore.MAX_SNAPSHOT_BYTES,
     /** 全部快照的总额上限（P7：设置里可配，默认 200 MiB）。 */
     val snapshotQuotaBytes: Long = SnapshotStore.QUOTA_BYTES,
+    /** P17 · B3：上一只访客的「停栖开始」时刻；没有记录为 null。 */
+    val birdLastVisitAt: Long? = null,
+    /** P17 · B3：下一只访客的「停栖开始」时刻（绝对毫秒）；null = 还没排过。 */
+    val birdNextVisitAt: Long? = null,
 )
 
 /**
@@ -63,10 +67,12 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
             firstLaunchDone = prefs[KEY_FIRST_LAUNCH_DONE] ?: false,
             defaultCategoryId = prefs[KEY_DEFAULT_CATEGORY_ID],
             lastExportAt = prefs[KEY_LAST_EXPORT_AT],
-            snapshotMaxBytes = (prefs[KEY_SNAPSHOT_MAX_BYTES] ?: SnapshotStore.MAX_SNAPSHOT_BYTES)
-                .coerceAtLeast(MIN_SNAPSHOT_BYTES),
-            snapshotQuotaBytes = (prefs[KEY_SNAPSHOT_QUOTA_BYTES] ?: SnapshotStore.QUOTA_BYTES)
-                .coerceAtLeast(MIN_SNAPSHOT_BYTES),
+            // P17：原值读回，不再 coerceAtLeast(1024) 夹紧。PrefsStore 只存与读，不做业务判断；
+            // 合法性由 SettingsViewModel 在写入前用 validateLimits 判，缺省回落默认值。
+            snapshotMaxBytes = prefs[KEY_SNAPSHOT_MAX_BYTES] ?: SnapshotStore.MAX_SNAPSHOT_BYTES,
+            snapshotQuotaBytes = prefs[KEY_SNAPSHOT_QUOTA_BYTES] ?: SnapshotStore.QUOTA_BYTES,
+            birdLastVisitAt = prefs[KEY_BIRD_LAST_VISIT_AT],
+            birdNextVisitAt = prefs[KEY_BIRD_NEXT_VISIT_AT],
         )
     }
 
@@ -93,14 +99,25 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_LAST_EXPORT_AT] = epochMillis }
     }
 
-    /** P7：单快照上限。小于 1 KiB 的值按 1 KiB 存——不是给用户看的校验，只是不让 0 把一切抓取拒了。 */
+    /**
+     * P17：单快照上限。**原值写入**，不再 coerceAtLeast(1024)——
+     * PrefsStore 只存与读，不做业务判断；上下限/比例由调用方写前用 [validateLimits] 判。
+     */
     suspend fun setSnapshotMaxBytes(bytes: Long) {
-        dataStore.edit { it[KEY_SNAPSHOT_MAX_BYTES] = bytes.coerceAtLeast(MIN_SNAPSHOT_BYTES) }
+        dataStore.edit { it[KEY_SNAPSHOT_MAX_BYTES] = bytes }
     }
 
-    /** P7：快照总量配额。 */
+    /** P17：快照总量配额。原值写入（同 [setSnapshotMaxBytes]）。 */
     suspend fun setSnapshotQuotaBytes(bytes: Long) {
-        dataStore.edit { it[KEY_SNAPSHOT_QUOTA_BYTES] = bytes.coerceAtLeast(MIN_SNAPSHOT_BYTES) }
+        dataStore.edit { it[KEY_SNAPSHOT_QUOTA_BYTES] = bytes }
+    }
+
+    /** P17 · B3：把下一只访客的排期写回 DataStore（重启不重置）。 */
+    suspend fun setBirdVisit(lastVisitAt: Long?, nextVisitAt: Long?) {
+        dataStore.edit { prefs ->
+            if (lastVisitAt == null) prefs.remove(KEY_BIRD_LAST_VISIT_AT) else prefs[KEY_BIRD_LAST_VISIT_AT] = lastVisitAt
+            if (nextVisitAt == null) prefs.remove(KEY_BIRD_NEXT_VISIT_AT) else prefs[KEY_BIRD_NEXT_VISIT_AT] = nextVisitAt
+        }
     }
 
     private companion object {
@@ -110,7 +127,7 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
         val KEY_LAST_EXPORT_AT = longPreferencesKey("lastExportAt")
         val KEY_SNAPSHOT_MAX_BYTES = longPreferencesKey("snapshotMaxBytes")
         val KEY_SNAPSHOT_QUOTA_BYTES = longPreferencesKey("snapshotQuotaBytes")
-
-        const val MIN_SNAPSHOT_BYTES = 1024L
+        val KEY_BIRD_LAST_VISIT_AT = longPreferencesKey("birdLastVisitAt")
+        val KEY_BIRD_NEXT_VISIT_AT = longPreferencesKey("birdNextVisitAt")
     }
 }

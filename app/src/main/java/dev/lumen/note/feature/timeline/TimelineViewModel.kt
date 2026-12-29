@@ -1,14 +1,19 @@
 package dev.lumen.note.feature.timeline
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.lumen.note.ShiguangApp
 import dev.lumen.note.core.auth.CaptureCaller
 import dev.lumen.note.core.capture.CaptureService
+import dev.lumen.note.core.data.PrefsStore
+import dev.lumen.note.core.design.BirdVisit
+import dev.lumen.note.core.design.BirdVisitSchedule
 import dev.lumen.note.core.design.BoxChipUi
 import dev.lumen.note.core.design.TimeFormat
 import dev.lumen.note.core.model.BufferEntry
@@ -28,9 +33,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 /**
  * 时光流的筛选口径（[[D-005]] §8.4 屏幕 1）。
@@ -106,12 +113,36 @@ class TimelineViewModel(
     private val groups: ItemGroupRepository,
     /** 1.1.0：剪贴板缓冲区（用户点「存下」才走 CaptureService）。 */
     private val buffer: BufferRepository,
+    /**
+     * 2.0 · F3：多选态存这里，旋转 / 进程重建不丢。
+     * null（纯逻辑单测 / 未注入）时退化为内存态，行为与原来局部 remember 等价。
+     */
+    private val savedStateHandle: SavedStateHandle? = null,
+    /** P17 · B3：鸟的访客排期（birdLastVisitAt / birdNextVisitAt）读写在 DataStore。 */
+    private val prefs: PrefsStore? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val filter = MutableStateFlow<TimelineFilter>(TimelineFilter.All)
     private val query = MutableStateFlow("")
     private val _message = MutableStateFlow<String?>(null)
+
+    /**
+     * 2.0 · F3：多选态。
+     *
+     * 原来 `selecting` / `selectedIds` 是 TimelineScreen 里的 `remember`：旋转即丢。
+     * 现在存进 [SavedStateHandle]，转屏、进程重建后选中集合都还在。
+     * `selectedIds` 仍是 List 保序：第一条 = 组锚点（见 [joinItems] 注释）。
+     * 没有注入句柄（纯逻辑单测）时退回内存 StateFlow，行为不变。
+     */
+    private val selectingFallback = MutableStateFlow(false)
+    private val selectedIdsFallback = MutableStateFlow<List<String>>(emptyList())
+
+    val selecting: StateFlow<Boolean> =
+        savedStateHandle?.getStateFlow(KEY_SELECTING, false) ?: selectingFallback
+
+    val selectedIds: StateFlow<List<String>> =
+        savedStateHandle?.getStateFlow(KEY_SELECTED_IDS, emptyList<String>()) ?: selectedIdsFallback
 
     /**
      * P15：提示条消息独立成一路 StateFlow，**不再塞进 [TimelineUiState]**。
@@ -122,6 +153,45 @@ class TimelineViewModel(
      * 消费仍走 [consumeMessage]。
      */
     val message: StateFlow<String?> = _message
+
+    /**
+     * P17 · B3：下一只访客的「停栖开始」绝对时刻（DataStore 的 birdNextVisitAt，重启不重置）。
+     * null = 还没排到（或没有 PrefsStore 的纯逻辑用例）。
+     */
+    val birdVisitAt: StateFlow<Long?> =
+        (if (prefs == null) flowOf(null) else prefs.flow.map { it.birdNextVisitAt })
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    init {
+        // P17 · B3：冷启动 / 第一次进来时若还没有排期 → 首屏 20–40s 内保底来一只。
+        if (prefs != null) {
+            viewModelScope.launch {
+                val cur = prefs.flow.first()
+                val memory = BirdVisitSchedule.Memory(cur.birdLastVisitAt, cur.birdNextVisitAt)
+                val nowMs = now()
+                val overdue = memory.nextVisitAt != null &&
+                    memory.nextVisitAt + BirdVisit.STAY_MS + BirdVisit.FLIGHT_MS < nowMs
+                val next = if (overdue) {
+                    // 排期早已过期（比如好几天没开）：别按 90–240s 一格一格追，直接把下一只放到现在。
+                    memory.copy(nextVisitAt = nowMs)
+                } else {
+                    BirdVisitSchedule.afterLaunch(nowMs, memory) { Random.nextDouble() }
+                }
+                if (next != memory) prefs.setBirdVisit(next.lastVisitAt, next.nextVisitAt)
+            }
+        }
+    }
+
+    /**
+     * P17 · B3：一次访客走完（过了 visitAt + STAY + FLIGHT）→ 排下一只（uniform(90,240)s）并落盘。
+     */
+    fun onBirdVisitFinished(visitAt: Long) {
+        val p = prefs ?: return
+        viewModelScope.launch {
+            val next = BirdVisitSchedule.afterVisit(visitAt) { Random.nextDouble() }
+            p.setBirdVisit(next.lastVisitAt, next.nextVisitAt)
+        }
+    }
 
     /**
      * 一次数据源切换的结果。
@@ -176,10 +246,14 @@ class TimelineViewModel(
 
     private val aux: Flow<Aux> = combine(
         items.observeCounts(),
-        groups.observeCounts(),
         groups.observeGroupMap(),
         buffer.observePending(),
-    ) { counts, links, vines, pending -> Aux(counts, links, vines, pending) }
+    ) { counts, vines, pending ->
+        // 2.0 · F6：关联角标直接从藤蔓同一份组信息派生（memberCount - 1），
+        // 不再单独订阅 groups.observeCounts()，避免两边在软删/恢复时出现不同步。
+        val links = vines.mapValues { (_, info) -> info.memberCount - 1 }
+        Aux(counts, links, vines, pending)
+    }
 
     /**
      * 界面状态。
@@ -238,6 +312,52 @@ class TimelineViewModel(
      */
     fun setQuery(raw: String) {
         query.value = raw
+    }
+
+    // ------------------------------------------------ 2.0 · F3：多选态（SavedStateHandle）
+
+    /**
+     * 进入多选：清空上一次的选中集合。
+     * 入口有两个：点标题「拾光」二字、主界面内容区右→左滑（见 TimelineScreen）。
+     */
+    fun enterSelection() {
+        writeSelecting(true)
+        writeSelectedIds(emptyList())
+    }
+
+    /** 退出多选并清空选中集合。 */
+    fun exitSelection() {
+        writeSelecting(false)
+        writeSelectedIds(emptyList())
+    }
+
+    /** 点选/取消一条。顺序 = 点选顺序：第一条 = 组锚点（见 [joinItems]）。 */
+    fun toggleSelection(id: String) {
+        val current = selectedIds.value
+        writeSelectedIds(if (id in current) current.filter { it != id } else current + id)
+    }
+
+    private fun writeSelecting(value: Boolean) {
+        if (savedStateHandle != null) {
+            savedStateHandle[KEY_SELECTING] = value
+        } else {
+            selectingFallback.value = value
+        }
+    }
+
+    private fun writeSelectedIds(ids: List<String>) {
+        if (savedStateHandle != null) {
+            savedStateHandle[KEY_SELECTED_IDS] = ids
+        } else {
+            selectedIdsFallback.value = ids
+        }
+    }
+
+    /** 把当前选中的条目并成一组，然后退出多选。 */
+    fun linkSelected() {
+        val ids = selectedIds.value
+        exitSelection()
+        joinItems(ids)
     }
 
     /** 快速捕获。所有失败都以 [message] 回到界面，不抛异常。 */
@@ -319,18 +439,30 @@ class TimelineViewModel(
     }
 
     /**
-     * 1.1.0：拖出屏幕删除 = 软删进回收站（用户拍板「就是进回收站」）。
+     * 12-29：单选 / 多选删除。选中 1 条或多条 → 点「删除」→ 逐条软删进回收站（可找回）→ 退出选择态。
      *
-     * 不硬删：拖出边缘是容易误触的手势（帖子里的「被动删除」），进回收站可找回；
-     * 清空回收站仍走设置页的显式入口。
+     * 取代了原来「拖出屏幕 = 删除 + 兔子跳树桩动画」：用户 12-29 拍板删掉动画、改成标准的多选删除。
+     * 空选（count=0）直接返回；全失败时留在选择态并提示，部分成功也退出选择态。
      */
-    fun softDeleteToRecycle(itemId: String) {
+    fun deleteSelected() {
+        val ids = selectedIds.value
+        if (ids.isEmpty()) return
         viewModelScope.launch {
-            val result = items.softDelete(itemId, now())
-            _message.value = if (result.isSuccess) {
-                "已移进回收站，可在设置里找回"
+            var ok = 0
+            var firstError: String? = null
+            for (id in ids) {
+                val result = items.softDelete(id, now())
+                if (result.isSuccess) {
+                    ok += 1
+                } else if (firstError == null) {
+                    firstError = result.exceptionOrNull()?.message
+                }
+            }
+            if (ok > 0) exitSelection()
+            _message.value = if (ok == ids.size) {
+                "已把 $ok 条移进回收站，可在设置里找回"
             } else {
-                result.exceptionOrNull()?.message ?: "移入回收站失败"
+                "已把 $ok 条移进回收站，${ids.size - ok} 条失败" + (firstError?.let { "：$it" } ?: "")
             }
         }
     }
@@ -428,6 +560,10 @@ class TimelineViewModel(
     }
 
     companion object {
+        /** 2.0 · F3：多选态的 SavedStateHandle 键（进程重建后按这两个键恢复）。 */
+        private const val KEY_SELECTING = "timeline.selecting"
+        private const val KEY_SELECTED_IDS = "timeline.selectedIds"
+
         /**
          * 手写 DI 的接法（[[D-005]] §2）。
          *
@@ -443,6 +579,8 @@ class TimelineViewModel(
                     capture = app.container.captureService,
                     groups = app.container.itemGroupRepository,
                     buffer = app.container.bufferRepository,
+                    savedStateHandle = createSavedStateHandle(),
+                    prefs = app.container.prefsStore,
                 )
             }
         }
