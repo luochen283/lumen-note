@@ -8,8 +8,8 @@
 
 主交付物（2.0.0）：
 
-- `dist/shiguang-2.0.0-release.apk`——**已签名，正式包**，15,898,492 B / `3483aa3fd886208b6f38bdc59fe767e702ec9c86f72aca534c23d796b8f7b165`
-- `dist/shiguang-2.0.0-debug.apk`——抓日志用，57,068,825 B / `5f119616950b81079a471c60391f0ff846c6248e5a6abcd97b7c8a4df5b2a461`
+- `dist/shiguang-2.0.0-release.apk`——**已签名，正式包**，15,882,108 B / `6edff56f2253066beb4a45348a1e21efddb0fcc0a5b44e0f42bbd95db7462b4f`
+- `dist/shiguang-2.0.0-debug.apk`——抓日志用，56,541,021 B / `1f23a8727a08f2abba5966f77a6b6ecc8c43b8034dee0bc0bea147f2fbfc9a87`
 - `dist/shiguang-P17.zip`——源码 + APK + 清单（已打包、verify 通过；包 sha/字节以文件自身为准，本文件在包内，不写死）
 - `dist/SHA256SUMS.txt`——16 行（2.0.0 两包 + 1.6.0 两包 + 旧 1.5.0 及更早十二包）
 - 旧 `dist/shiguang-1.6.0-release.apk` / `dist/shiguang-1.6.0-debug.apk`（15,718,272 B / 55,461,453 B）仍在，作上一版留存。
